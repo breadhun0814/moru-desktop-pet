@@ -1,0 +1,12 @@
+.venv/
+.models/
+runtime/
+__pycache__/
+*.pyc
+evaluation*.csv
+*.tmp
+.env
+.env.*
+*.dpapi
+settings.json
+

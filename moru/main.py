@@ -1,0 +1,1244 @@
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from pathlib import Path
+from threading import Event
+
+from PySide6.QtCore import QAbstractNativeEventFilter, QFileInfo, QPoint, QRect, Qt, QTimer, QUrl, Signal, QObject
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPainterPath
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
+    QLabel, QLineEdit, QListWidget, QMenu, QPushButton, QScrollArea, QSpinBox,
+    QSystemTrayIcon, QVBoxLayout, QWidget,
+)
+
+from .chatgpt import ChatGPTError, Subscription
+from .dialogue import ACTIONS, Command, Result, build_graph, cat_speech, invoke, parse, pet_reply
+from .library import Cancelled, check, local_drives, personal_folders, scan, system_search_exclusions
+from .pet import IconGhost, Pet, desktop_icon_at
+
+PROJECT = Path(__file__).resolve().parent.parent
+EXAMPLES = (PROJECT / "examples").resolve()
+ROAM_IDLE_MS = 30_000
+STYLE = """
+QDialog { background: #f7f6fb; color: #29253a; }
+QDialog#moruChat { background: transparent; }
+QGroupBox { background: white; border: 1px solid #e5dff0; border-radius: 10px; margin-top: 11px; padding: 12px 10px 7px; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; font-weight: 700; color: #514168; }
+QComboBox { background: white; color: #2f293e; border: 1px solid #d9d0e8; border-radius: 7px; padding: 5px 25px 5px 8px; }
+QComboBox::drop-down { width: 22px; border: none; background: #eee8fa; border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+QComboBox::down-arrow, QSpinBox::down-arrow { image: url("@ASSET_UI@/down.png"); width: 9px; height: 5px; }
+QSpinBox::up-arrow { image: url("@ASSET_UI@/up.png"); width: 9px; height: 5px; }
+QComboBox QAbstractItemView { background: white; color: #2f293e; selection-background-color: #664da0; selection-color: white; }
+QWidget { font-family: 'Malgun Gothic'; font-size: 10pt; color: #2f293e; }
+QLabel#title { font-size: 21pt; font-weight: 800; }
+QLabel#sub, QLabel#status { color: #614f84; }
+QLabel#status { background: #eee8fa; padding: 8px 10px; border-radius: 8px; }
+QLabel#label { font-weight: 700; }
+QFrame#card { background: #ffffff; border: 1px solid #e5dff0; border-radius: 11px; }
+QFrame#userCard { background: #eee8fa; border-radius: 11px; }
+QScrollArea { border: none; background: transparent; }
+QWidget#messages, QWidget#viewport { background: transparent; }
+QLineEdit, QSpinBox, QListWidget { background: white; border: 1px solid #d9d0e8; border-radius: 7px; padding: 6px; }
+QLineEdit:focus { border: 2px solid #8064b1; }
+QPushButton { background: #eeebf7; color: #42345b; border: none; border-radius: 7px; padding: 7px 11px; }
+QPushButton:hover { background: #e5dcf4; }
+QPushButton:disabled { color: #867d95; background: #f0edf3; }
+QPushButton#send, QPushButton#choose { background: #664da0; color: white; font-weight: 700; }
+QPushButton#send:hover, QPushButton#choose:hover { background: #513685; }
+QPushButton#choose:disabled { background: #d9d0e8; color: #6d6080; }
+QMenu { background: #fbf9ff; border: 1px solid #d7cee8; padding: 4px; }
+QMenu::item { padding: 7px 24px 7px 12px; }
+QMenu::item:selected { background: #e9ddfa; }
+"""
+
+
+def label(text, name="", selectable=False):
+    widget = QLabel()
+    widget.setTextFormat(Qt.PlainText)
+    widget.setText(text)
+    widget.setWordWrap(True)
+    widget.setObjectName(name)
+    if selectable:
+        widget.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return widget
+
+
+def button(text, callback, name=""):
+    widget = QPushButton(text)
+    widget.setAutoDefault(False)
+    widget.setObjectName(name)
+    widget.clicked.connect(callback)
+    return widget
+
+
+class Jobs(QObject):
+    result = Signal(str, int, object, object)
+    progress = Signal(str, int, str)
+
+    def __init__(self):
+        super().__init__()
+        self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moru")
+        self.active = {}
+        self.counter = 0
+
+    def start(self, channel, fn, with_progress=False):
+        self.cancel(channel)
+        self.counter += 1
+        serial = self.counter
+        cancel = Event()
+        self.active[channel] = (serial, cancel)
+
+        def run():
+            value, error = None, None
+            try:
+                check(cancel)
+                if with_progress:
+                    value = fn(cancel, lambda stage: self.progress.emit(channel, serial, stage))
+                else:
+                    value = fn(cancel)
+                check(cancel)
+            except Exception as exc:
+                error = exc
+            self.result.emit(channel, serial, value, error)
+
+        self.pool.submit(run)
+
+    def cancel(self, channel):
+        pending = self.active.pop(channel, None)
+        if pending:
+            pending[1].set()
+
+    def accept(self, channel, serial):
+        if channel not in self.active or serial != self.active[channel][0]:
+            return False
+        self.active.pop(channel)
+        return True
+
+    def close(self):
+        for channel in list(self.active):
+            self.cancel(channel)
+        self.pool.shutdown(cancel_futures=True, wait=False)
+
+
+class Chat(QDialog):
+    submitted = Signal(str)
+
+    def __init__(self, controller):
+        super().__init__()
+        self.controller = controller
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowTitle("모루 · 대화하기")
+        self.setObjectName("moruChat")
+        self.resize(432, 455)
+        self.setMinimumSize(300, 330)
+        self.tail_y = 390
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(30, 14, 16, 14)
+        header = QHBoxLayout()
+        name = QVBoxLayout()
+        name.addWidget(label("모루", "title"))
+        name.addWidget(label("파일 찾기와 문서 질문", "sub"))
+        header.addLayout(name, 1)
+        header.addWidget(button("설정", controller.settings))
+        close = button("×", self.close)
+        close.setAccessibleName("대화 닫기")
+        header.addWidget(close)
+        layout.addLayout(header)
+        self.current = label("현재 자료 없음", "sub")
+        self.current.setObjectName("currentDocument")
+        layout.addWidget(self.current)
+        self.focus_clock = label("", "sub")
+        self.focus_clock.setObjectName("focusClock")
+        self.focus_clock.hide()
+        layout.addWidget(self.focus_clock)
+        self.status = label("검색 자료 준비 중", "status")
+        self.status.setObjectName("indexStatus")
+        layout.addWidget(self.status)
+        self.scroll = QScrollArea(widgetResizable=True)
+        self.scroll.viewport().setObjectName("viewport")
+        self.messages = QWidget(objectName="messages")
+        self.feed = QVBoxLayout(self.messages)
+        self.feed.setContentsMargins(0, 6, 8, 6)
+        self.feed.setAlignment(Qt.AlignTop)
+        self.scroll.setWidget(self.messages)
+        layout.addWidget(self.scroll, 1)
+        examples = QPushButton("예시 명령")
+        examples.setAutoDefault(False)
+        hints = QMenu(examples)
+        for hint in ("발표 자료 가져와", "파일 경로 알려줘", "이 자료에서 핵심 내용을 알려줘"):
+            action = hints.addAction(hint)
+            action.triggered.connect(lambda checked=False, hint=hint: self.fill(hint))
+        examples.setMenu(hints)
+        actions = QHBoxLayout()
+        actions.addWidget(examples)
+        actions.addStretch(1)
+        self.chatgpt_hint = label("", "sub")
+        actions.addWidget(self.chatgpt_hint)
+        layout.addLayout(actions)
+        compose = QHBoxLayout()
+        self.input = QLineEdit(placeholderText="모루에게 할 말을 입력하세요")
+        self.input.setObjectName("chatInput")
+        self.input.setAccessibleName("대화 입력")
+        self.input.returnPressed.connect(self.send)
+        compose.addWidget(self.input, 1)
+        self.mic = QPushButton("마이크")
+        self.mic.setAutoDefault(False)
+        self.mic.setAccessibleName("마이크를 누른 채 말하기")
+        self.mic.setToolTip("누른 채 말하고 놓으면 전송")
+        self.mic.pressed.connect(controller.start_voice)
+        self.mic.released.connect(controller.end_voice)
+        self.mic.hide()
+        compose.addWidget(self.mic)
+        compose.addWidget(button("보내기", self.send, "send"))
+        self.stop = button("취소", controller.cancel)
+        self.stop.setEnabled(False)
+        compose.addWidget(self.stop)
+        layout.addLayout(compose)
+        self.card("모루", "찾고 싶은 파일 이름을 말해 달라냥")
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        fill = QColor("#f7f6fb")
+        outline = QColor("#d7cce9")
+        painter.setBrush(fill)
+        painter.setPen(outline)
+        painter.drawRoundedRect(QRect(15, 1, self.width() - 17, self.height() - 3), 17, 17)
+        tail = QPainterPath()
+        tail.moveTo(16, self.tail_y - 10)
+        tail.quadTo(10, self.tail_y + 2, 2, self.tail_y + 9)
+        tail.quadTo(11, self.tail_y + 10, 17, self.tail_y + 9)
+        painter.drawPath(tail)
+        painter.fillRect(15, self.tail_y - 9, 4, 18, fill)
+
+    def fill(self, text):
+        self.input.setText(text)
+        self.input.setFocus()
+
+    def send(self):
+        text = self.input.text().strip()
+        if text:
+            self.input.clear()
+            self.submitted.emit(text)
+
+    def card(self, title, text="", user=False, *, show_top=False):
+        frame = QFrame(objectName="userCard" if user else "card")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(12, 8, 12, 9)
+        layout.addWidget(label(title, "label"))
+        if text:
+            layout.addWidget(label(text, selectable=True))
+        self.feed.addWidget(frame)
+
+        def scroll_to_card():
+            if self.feed.itemAt(self.feed.count() - 1).widget() != frame:
+                return
+            scroll = self.scroll.verticalScrollBar()
+            scroll.setValue(frame.y() if show_top else scroll.maximum())
+
+        QTimer.singleShot(30, scroll_to_card)
+        return layout
+
+
+class ShowMoruHotkey(QAbstractNativeEventFilter):
+    ID = 0x4D52
+
+    def __init__(self, show):
+        super().__init__()
+        self.show = show
+
+    def nativeEventFilter(self, event_type, message):
+        from ctypes.wintypes import MSG
+        if bytes(event_type) == b"windows_dispatcher_MSG":
+            msg = MSG.from_address(int(message))
+            if msg.message == 0x0312 and msg.wParam == self.ID:
+                QTimer.singleShot(0, self.show)
+                return True, 0
+        return False, 0
+
+
+class Controller(QObject):
+    def __init__(self, app, config_dir=None, demo_icons=False):
+        super().__init__()
+        self.app = app
+        self.app.setStyleSheet(STYLE.replace("@ASSET_UI@", (PROJECT / "moru/assets/ui").as_posix()))
+        self.app.setQuitOnLastWindowClosed(False)
+        self.home = config_dir or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Moru"
+        self.config_file = self.home / "settings.json"
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.cfg = self.load()
+        self.subscription = Subscription(self.home / "chatgpt.dpapi")
+        self.chatgpt_history = []
+        self.chatgpt_pending = None
+        self.chatgpt_settings_refresh = None
+        self.docs = {}
+        self.current = None
+        self.pending = None
+        self.latest_command = None
+        self.choices = []
+        self.initialized = False
+        self.deferred = None
+        self.demo_icons = demo_icons
+        self.icon_provider = QFileIconProvider()
+        self.graph = build_graph()
+        self.jobs = Jobs()
+        self.jobs.result.connect(self.on_job)
+        self.jobs.progress.connect(self.on_progress)
+        self.pet = Pet(self.cfg["size"], self.cfg["top"])
+        self.chat = Chat(self)
+        self.refresh_chatgpt_hint()
+        self.chat.submitted.connect(self.submit)
+        self.pet.context.connect(self.open_menu)
+        self.pet.tapped.connect(lambda: self.pet.play((37,)))
+        self.pet.moved.connect(self.remember_position)
+        self.pet.dropped.connect(self.drop)
+        self.pet.files_dropped.connect(self.play_dropped_files)
+        self.pet.interacted.connect(self.record_pet_activity)
+        self.pet.walk_finished.connect(self.choose_roaming_action)
+        self.pet.auto_motion_finished.connect(self.resume_roaming)
+        self.chat.finished.connect(self.record_pet_activity)
+        self.voice = None
+        self.speech = None
+        self.focus_until = None
+        self.focus_timer = QTimer(self, interval=250, timerType=Qt.PreciseTimer, timeout=self.focus_tick)
+        self.menu = self.build_menu()
+        self.tray = QSystemTrayIcon(self.pet_icon(), self)
+        self.tray.setToolTip("모루 · 클릭하면 다시 표시")
+        self.tray_menu = QMenu(self.pet)
+        self.tray_menu.addAction("모루 다시 표시", self.show_pet)
+        self.tray_menu.addAction("대화하기", self.open_chat)
+        self.tray_menu.addAction("모루 숨기기", self.hide_pet)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction("종료", self.app.quit)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self.tray_activated)
+        self.tray.show()
+        self.hotkey = ShowMoruHotkey(self.show_pet)
+        self.has_hotkey = os.name == "nt" and bool(
+            ctypes.windll.user32.RegisterHotKey(None, self.hotkey.ID, 0x4003, ord("M"))
+        )
+        if self.has_hotkey:
+            self.app.installNativeEventFilter(self.hotkey)
+            self.app.aboutToQuit.connect(
+                lambda: ctypes.windll.user32.UnregisterHotKey(None, self.hotkey.ID)
+            )
+        self.random_timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer, timeout=self.random_action)
+        self.last_random_action = None
+        self.random_actions = []
+        self.schedule_random()
+        self.place()
+        self.pet.show()
+        self.configure_voice()
+        self.reindex()
+        self.app.aboutToQuit.connect(self.jobs.close)
+
+    def load(self):
+        defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True,
+                        focus_seconds=1500,
+                        chatgpt_host="", chatgpt_models={},
+                        speak=False, date="", snacks=0, plays=0, mood=70, fullness=70, hat=False, reward_day="",
+                        shortcuts={}, diary="", remember=False, position=[])
+        try:
+            data = json.loads(self.config_file.read_text(encoding="utf-8"))
+            defaults.update({key: value for key, value in data.items()
+                             if key in defaults and type(value) is type(defaults[key])})
+            if ("reward_day" not in data and defaults["hat"]
+                    and defaults["snacks"] >= 1 and defaults["plays"] >= 2):
+                defaults["reward_day"] = defaults["date"]
+        except (OSError, ValueError, AttributeError):
+            pass
+        defaults["size"] = min(6, max(3, defaults["size"]))
+        return defaults
+
+    def save(self):
+        temp = self.config_file.with_suffix(".tmp")
+        try:
+            persisted = self.cfg if self.cfg["remember"] else {**self.cfg, "diary": ""}
+            temp.write_text(json.dumps(persisted, ensure_ascii=False, indent=2), encoding="utf-8")
+            temp.replace(self.config_file)
+        except OSError as exc:
+            self.chat.card("설정 저장 실패", str(exc))
+
+    def remember_position(self, point):
+        self.cfg["position"] = [point.x(), point.y()]
+        self.save()
+        if self.chat.isVisible():
+            self.position_chat()
+
+    def place(self):
+        box = self.app.primaryScreen().availableGeometry()
+        point = box.bottomRight() - QPoint(self.pet.width() + 48, self.pet.height() + 38)
+        if len(self.cfg["position"]) == 2 and all(isinstance(x, int) for x in self.cfg["position"]):
+            saved = QPoint(*self.cfg["position"])
+            if self.app.screenAt(saved + QPoint(self.pet.width() // 2, self.pet.height() // 2)):
+                point = saved
+        self.pet.move(point)
+
+    def pet_icon(self):
+        from PySide6.QtGui import QPixmap
+        pixmap = QPixmap(self.pet.size())
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        self.pet.draw(painter)
+        painter.end()
+        return QIcon(pixmap)
+
+    def build_menu(self):
+        menu = QMenu(self.pet)
+        menu.setObjectName("petMenu")
+        menu.addAction("대화하기", self.open_chat)
+        menu.addAction("설정", self.settings)
+        actions = QMenu("행동", menu)
+        menu.addMenu(actions)
+        for start in range(0, 40, 5):
+            group = QMenu(f"{ACTIONS[start]} · {ACTIONS[start + 4]}", actions)
+            actions.addMenu(group)
+            for index in range(start, start + 5):
+                action = index + 1
+                item = group.addAction(ACTIONS[index])
+                item.triggered.connect(lambda checked=False, action=action: self.perform((action,)))
+        menu.addAction("돌보기 · 일일 미션", self.care)
+        self.focus_action = menu.addAction("집중 타이머", self.focus)
+        menu.addAction("모루 일기", self.diary)
+        menu.addAction("현재 포즈 PNG 저장", self.pose)
+        if self.demo_icons:
+            menu.addAction("데모 아이콘으로 장난", self.demo)
+        menu.addSeparator()
+        menu.addAction("모루 숨기기", self.hide_pet)
+        menu.addAction("종료", self.app.quit)
+        return menu
+
+    def open_menu(self, point):
+        self.menu.popup(point)
+
+    def open_chat(self):
+        self.record_pet_activity()
+        self.show_pet()
+        self.position_chat()
+        self.chat.showNormal()
+        self.chat.raise_()
+        self.chat.activateWindow()
+        self.chat.input.setFocus(Qt.OtherFocusReason)
+        QTimer.singleShot(0, lambda: self.chat.input.setFocus(Qt.OtherFocusReason))
+
+    def position_chat(self):
+        pet = self.pet.geometry()
+        screen = self.app.screenAt(pet.center()) or self.app.primaryScreen()
+        area = screen.availableGeometry().adjusted(8, 8, -8, -8)
+        width = min(432, max(self.chat.minimumWidth(), area.width() - pet.width() - 4))
+        height = min(455, max(self.chat.minimumHeight(), area.height()))
+        rightmost = area.right() - width + 1
+        x = min(pet.right() + 5, rightmost)
+        if x <= pet.right() and x - pet.width() - 4 >= area.left():
+            self.pet.move(x - pet.width() - 4, pet.top())
+        y = min(max(pet.top() - height + 84, area.top()), area.bottom() - height + 1)
+        self.chat.setGeometry(x, y, width, height)
+        self.chat.tail_y = min(height - 25, max(28, pet.top() + pet.height() // 3 - y))
+        self.chat.update()
+
+    def show_pet(self):
+        if not self.pet.isVisible():
+            self.place()
+            self.pet.show()
+            self.record_pet_activity()
+        self.pet.raise_()
+
+    def hide_pet(self):
+        if not self.pet.isVisible():
+            return
+        self.chat.hide()
+        self.record_pet_activity()
+        was_playing = self.pet.file_play
+        self.pet.clear_icon()
+        if was_playing:
+            self.pet.play(())
+        self.jobs.cancel("icon")
+        self.jobs.cancel("delivery")
+        self.pet.hide()
+        shortcut = "Ctrl+Alt+M 또는 " if self.has_hotkey else ""
+        self.tray.showMessage("모루를 숨겼어요", shortcut + "작업 표시줄의 ∧ 안에 있는 모루 아이콘으로 다시 표시할 수 있어요.")
+
+    def tray_activated(self, reason):
+        if reason == QSystemTrayIcon.Trigger:
+            self.show_pet()
+        elif reason == QSystemTrayIcon.DoubleClick:
+            self.open_chat()
+
+    def schedule_random(self):
+        if self.cfg["random_actions"]:
+            self.random_timer.start(ROAM_IDLE_MS)
+        else:
+            self.random_timer.stop()
+
+    def record_pet_activity(self):
+        self.pet.stop_roaming()
+        self.schedule_random()
+
+    def can_roam(self):
+        return (self.cfg["random_actions"] and self.pet.isVisible() and not self.focus_until
+                and not self.chat.isVisible() and not self.menu.isVisible() and not self.tray_menu.isVisible()
+                and self.pet.origin is None and self.pet.landing_tick is None
+                and self.pet.stage == "idle" and not self.pet.action and not self.pet.ghost)
+
+    def random_action(self):
+        if self.can_roam():
+            self.random_timer.stop()
+            self.pet.start_roaming()
+        else:
+            self.schedule_random()
+
+    def choose_roaming_action(self):
+        if not self.can_roam():
+            self.schedule_random()
+            return
+        if not self.random_actions:
+            self.random_actions = list(range(1, len(ACTIONS) + 1))
+            random.shuffle(self.random_actions)
+            if self.random_actions[-1] == self.last_random_action:
+                self.random_actions[0], self.random_actions[-1] = self.random_actions[-1], self.random_actions[0]
+        self.last_random_action = self.random_actions.pop()
+        self.pet.play((self.last_random_action,), autonomous=True)
+
+    def resume_roaming(self):
+        self.random_action()
+
+    def roots(self):
+        return (EXAMPLES,) if self.cfg["examples"] else ()
+
+    def default_search_roots(self):
+        return personal_folders()
+
+    def search_status(self):
+        return f"{len(self.docs):,}개 파일 · 내 PC 파일명 검색"
+
+    def reindex(self):
+        if "index" in self.jobs.active:
+            self.chat.status.setText("색인 갱신이 진행 중입니다.")
+            return
+        self.invalidate_choices()
+        self.jobs.cancel("command")
+        self.pet.set_stage("idle")
+        self.chat.status.setText("파일명 목록을 준비하고 있어요…")
+        roots = (*self.roots(), *self.default_search_roots())
+        self.chat.stop.setEnabled(True)
+        self.jobs.start("index", lambda cancel: scan((), {}, cancel, metadata_roots=roots))
+
+    def invalidate_choices(self):
+        self.pending = None
+        for widget in self.choices:
+            widget.setEnabled(False)
+        self.choices.clear()
+
+    def cancel(self):
+        for channel in ("index", "command", "chatgpt", "voice", "delivery", "icon"):
+            self.jobs.cancel(channel)
+        self.invalidate_choices()
+        self.deferred = None
+        self.pet.set_stage("idle")
+        self.chatgpt_pending = None
+        self.chat.stop.setEnabled(False)
+        self.chat.status.setText(f"취소됨 · 활성 색인 {len(self.docs)}개")
+        self.chat.card("모루", "요청을 취소했다냥")
+
+    def submit(self, text, via_voice=False):
+        self.chat.card("나 · 음성" if via_voice else "나", text, user=True)
+        self.invalidate_choices()
+        self.jobs.cancel("delivery")
+        command = parse(text, self.cfg["shortcuts"])
+        if command.kind == "chat":
+            self.submit_chatgpt(command.query)
+            return
+        if command.kind in ("action", "greet"):
+            self.deferred = None
+            self.jobs.cancel("command")
+            self.latest_command = command
+            if 1 in command.actions or 2 in command.actions:
+                if "오른쪽" in text:
+                    self.pet.direction = 1
+                elif "왼쪽" in text:
+                    self.pet.direction = -1
+            self.chat.stop.setEnabled(any(key in self.jobs.active for key in ("index", "voice", "chatgpt")))
+            self.show_result(pet_reply({"command": command})["result"])
+            return
+        if "index" in self.jobs.active and not (
+            command.kind in ("find", "copy", "path", "folder") and command.query
+        ):
+            self.deferred = text
+            self.chat.card("모루", "파일명 목록이 준비되면 마지막 요청을 처리할게냥")
+            return
+        self.run(command, text)
+
+    def refresh_chatgpt_hint(self):
+        connected = self.subscription.connected()
+        self.chat.chatgpt_hint.setText("ChatGPT 연결됨 · ‘모루야,’로 대화" if connected else "")
+        self.chat.input.setPlaceholderText("파일명 입력 또는 ‘모루야,’로 대화" if connected else "찾고 싶은 파일명 입력")
+
+    def submit_chatgpt(self, prompt):
+        if not self.subscription.connected() or not prompt:
+            self.show_result(Result("pet", "대화하려면 설정에서 ChatGPT 구독 계정을 연결해 달라냥", actions=(36,)))
+            return
+        account = self.subscription.active
+        model = self.cfg["chatgpt_models"].get(account, "")
+        turn = {"role": "user", "content": prompt}
+        history = [*self.chatgpt_history[-8:], turn]
+        self.chatgpt_pending = turn
+        self.chat.stop.setEnabled(True)
+        self.chat.status.setText("모루가 생각하고 있어요…")
+        self.jobs.start("chatgpt", lambda cancel: self.subscription.answer(account, model, history, cancel))
+
+    def run(self, command, text="", selected=None):
+        self.latest_command = command
+        if command.kind in ("action", "greet"):
+            stage = "idle"
+        elif command.kind == "copy" and (selected or (command.refer and self.current)):
+            stage = "copy"
+        else:
+            stage = "attention"
+        self.pet.set_stage(stage)
+        self.chat.stop.setEnabled(True)
+        self.chat.status.setText("요청을 처리하고 있어요…")
+        drives = local_drives()
+        indexed = (*self.roots(), *self.default_search_roots())
+        state = dict(command=command, text=text, selected=selected, current=self.current, docs=self.docs,
+                     roots=(*indexed, *drives),
+                     shortcuts=self.cfg["shortcuts"], drives=drives, fresh_roots=indexed,
+                     excluded=tuple(root.resolve() for root in (*indexed, *system_search_exclusions())))
+        self.jobs.start("command", lambda cancel, progress: invoke(
+            self.graph, {**state, "cancel": cancel, "progress": progress}
+        ), with_progress=True)
+
+        def searching():
+            if self.pet.stage == "attention" and "command" in self.jobs.active:
+                self.pet.set_stage("search")
+
+        if stage == "attention":
+            QTimer.singleShot(270, searching)
+
+    def on_progress(self, channel, serial, stage):
+        job = self.jobs.active.get(channel)
+        if job and job[0] == serial and stage == "copy":
+            self.pet.set_stage("copy")
+            self.chat.status.setText("바탕화면에 복사하고 있어요…")
+        elif job and job[0] == serial and stage == "broader":
+            self.pet.set_stage("search")
+            self.chat.status.setText("로컬 드라이브에서 비슷한 파일명을 찾고 있어요…")
+
+    def select(self, doc, command):
+        if command is not self.pending:
+            return
+        self.invalidate_choices()
+        self.run(command, selected=doc)
+
+    def on_job(self, channel, serial, value, error):
+        if not self.jobs.accept(channel, serial):
+            return
+        self.chat.stop.setEnabled(any(key in self.jobs.active for key in ("index", "command", "chatgpt", "voice")))
+        if channel == "chatgpt":
+            self.chat.status.setText(self.search_status())
+            turn, self.chatgpt_pending = self.chatgpt_pending, None
+            if error is None and turn:
+                self.chatgpt_history = [*self.chatgpt_history[-8:], turn, {"role": "assistant", "content": value}]
+                self.show_result(Result("pet", value, actions=(36,)))
+            elif not isinstance(error, Cancelled):
+                self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else "대화 요청을 처리하지 못했어요.")
+            return
+        if channel in ("chatgpt-account", "chatgpt-models"):
+            self.refresh_chatgpt_hint()
+            if self.chatgpt_settings_refresh:
+                self.chatgpt_settings_refresh(channel, value, error)
+            return
+        if error:
+            if not isinstance(error, Cancelled):
+                self.pet.set_stage("empty", 20)
+                self.chat.card("처리 실패", str(error))
+                self.chat.status.setText(f"처리 실패 · 활성 색인 {len(self.docs)}개")
+            return
+        if channel == "index":
+            self.docs = value
+            self.initialized = True
+            if self.current and not self.current.path.is_file():
+                self.set_current(None)
+            self.chat.status.setText(self.search_status())
+            if self.deferred:
+                text, self.deferred = self.deferred, None
+                self.run(parse(text, self.cfg["shortcuts"]), text)
+        elif channel == "command":
+            self.show_result(value)
+        elif channel == "voice":
+            if value:
+                self.submit(value, via_voice=True)
+            else:
+                self.chat.card("음성 입력", "인식된 말이 없어요. 마이크를 누른 채 말하거나 텍스트를 입력해 주세요.")
+        elif channel == "icon" and value and not self.pet.ghost:
+            row, qt_point, physical = value
+            screen = self.app.screenAt(qt_point)
+            ratio = screen.devicePixelRatio() if screen else 1
+            bounds = QRect(round(qt_point.x() + (row["x"] - physical.x) / ratio),
+                           round(qt_point.y() + (row["y"] - physical.y) / ratio),
+                           round(row["w"] / ratio), round(row["h"] / ratio))
+            self.pet.attach_icon(self.icon_provider.icon(QFileIconProvider.File), row["name"], bounds)
+        elif channel == "delivery" and value:
+            path, row, origin, physical = value
+            if self.pet.stage != "copied":
+                return
+            screen = self.app.screenAt(origin)
+            ratio = screen.devicePixelRatio() if screen else 1
+            center = QPoint(round(origin.x() + (row["x"] + row["w"] / 2 - physical.x) / ratio),
+                            round(origin.y() + (row["y"] + row["h"] / 2 - physical.y) / ratio))
+            if self.app.screenAt(center) != screen:
+                return
+            ghost = IconGhost(self.icon_provider.icon(QFileInfo(str(path))), path.name, QRect(center, center))
+            start = self.pet.geometry().center()
+            ghost.move(start)
+            ticks = iter(range(1, 11))
+            timer = QTimer(ghost, interval=36)
+
+            def land():
+                tick = next(ticks, None)
+                if tick is None:
+                    ghost.close()
+                    ghost.deleteLater()
+                    return
+                delta = ghost.anchor - start
+                ghost.move(start + QPoint(round(delta.x() * tick / 10), round(delta.y() * tick / 10)))
+
+            timer.timeout.connect(land)
+            timer.start()
+
+    def set_current(self, doc):
+        self.current = doc
+        tag = " · 예제" if doc and doc.path.is_relative_to(EXAMPLES) else ""
+        self.chat.current.setText(f"현재 자료 · {doc.path.name}{tag}" if doc else "현재 자료 없음")
+
+    def show_result(self, result: Result):
+        if result.doc:
+            self.set_current(result.doc)
+        self.chat.status.setText(self.search_status())
+        kind = result.kind
+        stage = {"choice": "choice", "copied": "copied", "shortcut": "path", "path": "path", "folder": "path",
+                 "evidence": "answer", "error": "empty", "empty": "empty"}.get(kind, "idle")
+        self.pet.set_stage(stage, 0 if kind == "choice" else 27)
+        if kind == "copied":
+            QTimer.singleShot(500, lambda: self.drop_copy_prop(result.path) if self.pet.stage == "copied" else None)
+        card = self.chat.card({"choice": "파일명 검색 결과", "copied": "복사 완료", "selected": "선택한 파일",
+                              "evidence": "문서 근거 검색", "error": "파일 작업 실패", "path": "경로 안내"
+                              }.get(kind, "모루"), cat_speech(result.message), show_top=bool(result.candidates))
+        if result.candidates:
+            self.pending = self.latest_command
+            for item in result.candidates:
+                doc = item.doc
+                row = QFrame(objectName="card")
+                details = QVBoxLayout(row)
+                tag = " · 예제" if doc.path.is_relative_to(EXAMPLES) else ""
+                details.addWidget(label(doc.path.name + tag, "label"))
+                details.addWidget(label(str(doc.path.parent), "sub", selectable=True))
+                choose = button("선택", lambda checked=False, doc=doc, cmd=self.pending: self.select(doc, cmd), "choose")
+                choose.setAccessibleName(f"{doc.path.name} 선택")
+                details.addWidget(choose, 0, Qt.AlignLeft)
+                self.choices.append(choose)
+                card.addWidget(row)
+            self.chat.stop.setEnabled(True)
+        for passage in result.passages:
+            card.addWidget(label(f"{result.doc.path.name} · {passage.position}", "label"))
+            card.addWidget(label(passage.text, selectable=True))
+        if result.path:
+            if kind in ("copied", "shortcut"):
+                card.addWidget(label(f"원본 · {result.doc.path}\n바탕화면 · {result.path}", selectable=True))
+            else:
+                card.addWidget(label(str(result.path), selectable=True))
+            buttons = QHBoxLayout()
+            buttons.addWidget(button("파일 열기", lambda: self.open_file(result.path), "openFile"))
+            buttons.addWidget(button("폴더 열기", lambda: self.open_folder(result.path), "openFolder"))
+            buttons.addWidget(button("경로 복사", lambda: self.copy_path(result.path), "copyPath"))
+            card.addLayout(buttons)
+            if result.doc and kind not in ("copied", "shortcut"):
+                copy = button("파일 복사", lambda: self.copy_selected(result.doc), "copyFile")
+                copy.setToolTip("바탕화면에 파일 사본 만들기")
+                card.addWidget(copy, 0, Qt.AlignLeft)
+            if kind == "folder":
+                self.open_folder(result.path)
+        if result.actions:
+            self.perform(result.actions)
+        if self.speech and not self.focus_until:
+            self.speech.say(cat_speech(result.message))
+
+    def copy_selected(self, doc):
+        self.invalidate_choices()
+        self.deferred = None
+        self.run(Command("copy"), selected=doc)
+
+    def drop_copy_prop(self, path):
+        if os.name != "nt":
+            return
+        origin, physical = self.cursor_pair()
+        if physical is None:
+            return
+
+        def locate(cancel):
+            row = desktop_icon_at(name=path.name, stem=path.stem)
+            return (path, row, origin, physical) if row else None
+
+        self.jobs.start("delivery", locate)
+
+    def open_file(self, path):
+        if not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self.chat.card("파일 열기 실패", str(path))
+
+    def open_folder(self, path):
+        try:
+            if not path.exists():
+                raise FileNotFoundError(path)
+            if os.name == "nt":
+                subprocess.Popen(["explorer.exe", "/select,", str(path)])
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+        except OSError as exc:
+            self.chat.card("폴더 열기 실패", str(exc))
+
+    def copy_path(self, path):
+        self.app.clipboard().setText(str(path))
+        self.chat.status.setText("경로를 클립보드에 복사했어요.")
+
+    def configure_voice(self):
+        self.chat.mic.hide()
+        self.voice = None
+        if self.cfg["vosk"]:
+            try:
+                from .voice import Voice
+                self.voice = Voice(self.cfg["vosk"])
+                self.chat.mic.show()
+            except Exception as exc:
+                self.chat.card("음성 입력을 사용할 수 없어요", str(exc))
+        self.speech = None
+        if self.cfg["speak"]:
+            try:
+                from PySide6.QtTextToSpeech import QTextToSpeech
+                speech = QTextToSpeech(self)
+                for locale in speech.availableLocales():
+                    if locale.name().startswith("ko"):
+                        speech.setLocale(locale)
+                        speech.setVolume(self.cfg["volume"] / 100)
+                        self.speech = speech
+                        break
+                if not self.speech:
+                    speech.deleteLater()
+                    self.chat.card("음성 읽기", "설치된 한국어 음성을 찾지 못했어요.")
+            except ImportError:
+                self.chat.card("음성 읽기", "Qt 음성 모듈을 불러올 수 없어요.")
+
+    def start_voice(self):
+        if self.voice:
+            try:
+                self.voice.start()
+                self.chat.status.setText("듣고 있어요. 버튼을 놓으면 전송해요.")
+            except Exception as exc:
+                self.chat.card("마이크 오류", str(exc))
+
+    def end_voice(self):
+        voice = self.voice
+        if voice:
+            try:
+                frames = voice.finish()
+                if frames:
+                    self.chat.status.setText("음성을 글자로 바꾸고 있어요…")
+                    self.chat.stop.setEnabled(True)
+                    self.jobs.start("voice", lambda cancel: voice.recognize(frames, cancel))
+            except Exception as exc:
+                self.chat.card("마이크 오류", str(exc))
+
+    @staticmethod
+    def cursor_pair():
+        class Point(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+        physical = Point()
+        if not ctypes.windll.user32.GetCursorPos(ctypes.byref(physical)):
+            return QCursor.pos(), None
+        return QCursor.pos(), physical
+
+    def drop(self, point):
+        if os.name != "nt" or self.focus_until:
+            return
+        _, physical = self.cursor_pair()
+        if physical is None:
+            return
+
+        def probe(cancel):
+            row = desktop_icon_at(physical.x, physical.y)
+            return (row, point, physical) if row else None
+
+        self.jobs.start("icon", probe)
+
+    def play_dropped_files(self, paths, point):
+        for path in paths:
+            if path.is_file():
+                self.record_pet_activity()
+                self.jobs.cancel("icon")
+                self.pet.attach_file(self.icon_provider.icon(QFileInfo(str(path))), path.name, point)
+                return
+
+    def demo(self):
+        self.pet.attach_icon(self.icon_provider.icon(QFileIconProvider.File), "데모 문서", self.pet.geometry())
+
+    def perform(self, actions):
+        self.record_pet_activity()
+        self.daily()
+        if 9 in actions:
+            self.cfg["snacks"] += 1
+            self.cfg["fullness"] = min(100, self.cfg["fullness"] + 15)
+        if any(21 <= item <= 30 for item in actions):
+            self.cfg["plays"] += 1
+            self.cfg["mood"] = min(100, self.cfg["mood"] + 10)
+        rewarded = (self.cfg["snacks"] >= 1 and self.cfg["plays"] >= 2
+                    and self.cfg["reward_day"] != self.cfg["date"])
+        if rewarded:
+            self.cfg["hat"] = True
+            self.cfg["reward_day"] = self.cfg["date"]
+            actions += (40,)
+            self.chat.card("일일 미션 완료", "모자 보상을 받았어요.")
+        self.pet.play(actions, reward_hat=rewarded)
+        self.save()
+
+    def daily(self):
+        today = date.today().isoformat()
+        if self.cfg["date"] != today:
+            self.cfg.update(date=today, snacks=0, plays=0)
+
+    def care(self):
+        self.daily()
+        dialog = QDialog(self.chat)
+        dialog.setWindowTitle("모루 돌보기")
+        layout = QVBoxLayout(dialog)
+        stats = label("")
+        layout.addWidget(stats)
+
+        def refresh():
+            stats.setText(f"포만감 {self.cfg['fullness']} · 기분 {self.cfg['mood']}\n"
+                          f"일일 미션   간식 {min(1, self.cfg['snacks'])}/1 · 놀이 {min(2, self.cfg['plays'])}/2\n"
+                          f"모자 보상   {'보유' if self.cfg['hat'] else '미획득'}")
+
+        def act(action):
+            self.perform((action,))
+            refresh()
+
+        layout.addWidget(button("간식 주기", lambda: act(9)))
+        layout.addWidget(button("같이 놀기", lambda: act(21)))
+        refresh()
+        dialog.exec()
+
+    def settings(self):
+        self.record_pet_activity()
+        dialog = QDialog(self.chat)
+        dialog.setWindowTitle("모루 설정")
+        dialog.resize(456, 415)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 14, 18, 16)
+        layout.setSpacing(13)
+        checks = {}
+
+        def add_check(form, key, name):
+            widget = QCheckBox(name)
+            widget.setChecked(self.cfg[key])
+            checks[key] = widget
+            form.addRow(widget)
+
+        pet = QGroupBox("캐릭터")
+        pet_form = QFormLayout(pet)
+        add_check(pet_form, "top", "다른 창 위에 모루 표시")
+        add_check(pet_form, "random_actions", "30초 동안 쉬면 산책과 무작위 행동")
+        size = QComboBox()
+        for scale, title in ((3, "작게"), (4, "보통"), (5, "크게"), (6, "아주 크게")):
+            size.addItem(title, scale)
+        size.setCurrentIndex(size.findData(self.cfg["size"]))
+        pet_form.addRow("크기", size)
+        layout.addWidget(pet)
+
+        conversation = QGroupBox("대화와 소리")
+        conversation_form = QFormLayout(conversation)
+        add_check(conversation_form, "speak", "모루 답변을 소리 내어 읽기")
+        volume = QSpinBox(minimum=0, maximum=100, value=self.cfg["volume"], suffix="%")
+        volume.setEnabled(checks["speak"].isChecked())
+        checks["speak"].toggled.connect(volume.setEnabled)
+        conversation_form.addRow("읽기 볼륨", volume)
+        layout.addWidget(conversation)
+
+        account = QGroupBox("AI 구독 계정")
+        account_form = QFormLayout(account)
+        account_status = label("", "sub")
+
+        def accounts():
+            self.chatgpt_settings(dialog)
+            update_account()
+
+        def update_account():
+            account_status.setText("ChatGPT 연결됨" if self.subscription.connected() else "ChatGPT 연결 가능")
+        update_account()
+        account_form.addRow(account_status, button("계정 관리", accounts, "chatgptSettings"))
+        account_form.addRow(label("계정 연결 없이 파일명으로 내 PC를 검색해요.", "sub"))
+        layout.addWidget(account)
+
+        more = QGroupBox("기타")
+        more_form = QFormLayout(more)
+        add_check(more_form, "examples", "파일 검색에 예제 파일 포함")
+        add_check(more_form, "remember", "모루 일기 저장")
+        shortcuts = dict(self.cfg["shortcuts"])
+
+        def edit_shortcuts():
+            existing = "\n".join(f"{key} = {value}" for key, value in shortcuts.items())
+            entries, accepted = QInputDialog.getMultiLineText(dialog, "대화 단축어", "한 줄에 하나씩 입력해 주세요. 예를 들어 내 인사 = 손 흔들기", existing)
+            if accepted:
+                shortcuts.clear()
+                for entry in entries.splitlines():
+                    key, separator, value = entry.partition("=")
+                    if separator and key.strip() and value.strip():
+                        shortcuts[key.strip()] = value.strip()
+
+        more_form.addRow(button("대화 단축어", edit_shortcuts))
+        layout.addWidget(more)
+        controls = QHBoxLayout()
+        controls.addStretch(1)
+        controls.addWidget(button("닫기", dialog.reject))
+        controls.addWidget(button("저장", dialog.accept, "send"))
+        layout.addLayout(controls)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        reindex = self.cfg["examples"] != checks["examples"].isChecked()
+        self.cfg.update({key: widget.isChecked() for key, widget in checks.items()})
+        self.cfg.update(size=size.currentData(), volume=volume.value(), shortcuts=shortcuts)
+        if not self.cfg["remember"]:
+            self.cfg["diary"] = ""
+        if reindex and not self.cfg["examples"] and self.current and self.current.path.is_relative_to(EXAMPLES):
+            self.set_current(None)
+        self.save()
+        self.record_pet_activity()
+        self.pet.apply_window(self.cfg["size"], self.cfg["top"])
+        if self.chat.isVisible():
+            self.position_chat()
+        self.configure_voice()
+        if reindex:
+            self.jobs.cancel("index")
+            self.docs = {path: doc for path, doc in self.docs.items()
+                         if self.cfg["examples"] or not path.is_relative_to(EXAMPLES)}
+            self.reindex()
+
+    def chatgpt_settings(self, parent):
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("AI 구독 계정")
+        dialog.resize(475, 320)
+        form = QFormLayout(dialog)
+        form.addRow(label("연결한 뒤 ‘모루야, 오늘 기분 어때?’처럼 보내면 ChatGPT와 대화해요. 파일 검색과 문서 근거 확인은 PC에서 처리해요."))
+        status = label("", "status")
+        accounts, models = QComboBox(), QComboBox()
+        form.addRow("계정", accounts)
+        form.addRow("모델", models)
+        form.addRow(status)
+        usage = label('<a href="https://chatgpt.com/settings/usage">ChatGPT 구독 사용량 확인</a>')
+        usage.setTextFormat(Qt.RichText)
+        usage.setOpenExternalLinks(True)
+        form.addRow(usage)
+        for name, note, url in (
+            ("Gemini", "Google AI Ultra 연동은 Google의 참여 앱에서 지원해요.",
+             "https://aistudio.google.com/docs/google-ai-plan-in-other-apps"),
+            ("Claude", "Claude 구독 로그인은 Anthropic 공식 앱에서 사용할 수 있어요.",
+             "https://claude.ai/"),
+        ):
+            details = QHBoxLayout()
+            details.addWidget(label(note, "sub"), 1)
+            details.addWidget(button("공식 안내" if name == "Gemini" else "Claude 열기",
+                                     lambda checked=False, url=url: QDesktopServices.openUrl(QUrl(url))))
+            form.addRow(name, details)
+
+        def load_accounts():
+            accounts.clear()
+            accounts.addItem("새 ChatGPT 계정", "")
+            for key, name in self.subscription.accounts():
+                accounts.addItem(name, key)
+            accounts.setCurrentIndex(max(0, accounts.findData(self.subscription.active)))
+
+        def set_busy(busy):
+            for widget in (accounts, models, sign_in):
+                widget.setEnabled(not busy)
+            sign_out.setEnabled(not busy and self.subscription.connected())
+
+        def load_models():
+            models.clear()
+            if self.subscription.connected():
+                status.setText("구독에서 사용할 수 있는 모델을 불러오는 중이에요…")
+                set_busy(True)
+                account = self.subscription.active
+                self.jobs.start("chatgpt-models", lambda cancel: self.subscription.models(account, cancel))
+            else:
+                status.setText("ChatGPT 계정을 연결할 수 있어요.")
+                set_busy(False)
+
+        def choose_model(index):
+            slug = models.itemData(index)
+            if slug and self.subscription.connected():
+                self.cfg["chatgpt_models"][self.subscription.active] = slug
+                self.save()
+
+        def begin(signing_out=False):
+            self.jobs.cancel("chatgpt")
+            self.chatgpt_pending = None
+            self.chatgpt_history.clear()
+            status.setText("연결을 해제하고 있어요…" if signing_out else "열린 브라우저에서 로그인과 구독 사용 승인을 마쳐 주세요.")
+            set_busy(True)
+            if signing_out:
+                self.jobs.start("chatgpt-account", self.subscription.disconnect)
+                return
+            if not self.cfg["chatgpt_host"]:
+                self.cfg["chatgpt_host"] = "urn:uuid:" + str(uuid.uuid4())
+                self.save()
+            host, account = self.cfg["chatgpt_host"], accounts.currentData()
+            self.jobs.start("chatgpt-account", lambda cancel: self.subscription.connect(host, account, cancel))
+
+        def finished(channel, value, error):
+            set_busy(False)
+            if error:
+                status.setText(str(error) if isinstance(error, ChatGPTError) else "ChatGPT 연결 요청을 완료하지 못했어요.")
+            elif channel == "chatgpt-account":
+                load_accounts()
+                load_models()
+                if value is False:
+                    status.setText("이 PC에서 연결을 해제했어요. ChatGPT 설정에서 연결 해제를 확인해 주세요.")
+            else:
+                saved = self.cfg["chatgpt_models"].get(self.subscription.active)
+                models.blockSignals(True)
+                for slug, name in value:
+                    models.addItem(name, slug)
+                models.setCurrentIndex(max(0, models.findData(saved)))
+                models.blockSignals(False)
+                choose_model(models.currentIndex())
+                status.setText("ChatGPT 계정이 연결됐어요.")
+
+        sign_in = button("ChatGPT로 계속하기", begin, "chatgptConnect")
+        sign_out = button("연결 해제", lambda: begin(True))
+        form.addRow(sign_in, sign_out)
+        models.currentIndexChanged.connect(choose_model)
+        self.chatgpt_settings_refresh = finished
+        load_accounts()
+        if "chatgpt-account" in self.jobs.active:
+            status.setText("브라우저에서 ChatGPT 계정 연결을 마쳐 주세요.")
+            set_busy(True)
+        else:
+            load_models()
+        dialog.exec()
+        self.chatgpt_settings_refresh = None
+        self.jobs.cancel("chatgpt-models")
+
+    def focus(self):
+        dialog = QDialog(self.chat)
+        dialog.setWindowTitle("집중 타이머")
+        form = QFormLayout(dialog)
+        if self.focus_until:
+            remaining = label(self.chat.focus_clock.text(), "status")
+            form.addRow(remaining)
+            refresh = QTimer(dialog, interval=250, timeout=lambda: remaining.setText(
+                self.chat.focus_clock.text() or "집중 시간이 끝났어요."))
+            refresh.start()
+            form.addRow(button("타이머 중지", dialog.accept), button("닫기", dialog.reject))
+            if dialog.exec() == QDialog.Accepted and self.focus_until:
+                self.finish_focus(completed=False)
+            return
+        seconds = max(1, min(359999, self.cfg["focus_seconds"]))
+        hours, remainder = divmod(seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        inputs = []
+        duration = QHBoxLayout()
+        for name, maximum, value in (("시", 99, hours), ("분", 59, minutes), ("초", 59, seconds)):
+            field = QSpinBox(minimum=0, maximum=maximum, value=value, suffix=f" {name}")
+            field.setAccessibleName(name)
+            field.setObjectName(f"focus{len(inputs)}")
+            duration.addWidget(field)
+            inputs.append(field)
+        form.addRow(duration)
+        start = button("집중 시작", dialog.accept, "focusStart")
+        form.addRow(start, button("닫기", dialog.reject))
+
+        def validate():
+            start.setEnabled(any(field.value() for field in inputs))
+
+        for field in inputs:
+            field.valueChanged.connect(validate)
+        validate()
+        if dialog.exec() != QDialog.Accepted:
+            return
+        hours, minutes, seconds = (field.value() for field in inputs)
+        duration_seconds = hours * 3600 + minutes * 60 + seconds
+        self.cfg["focus_seconds"] = duration_seconds
+        self.save()
+        self.record_pet_activity()
+        self.focus_until = time.monotonic() + duration_seconds
+        self.pet.set_stage("idle")
+        self.pet.play((39,))
+        self.open_chat()
+        self.chat.card("집중 시작", "타이머가 끝날 때까지 조용히 곁에 있겠다냥")
+        self.focus_timer.start()
+        self.focus_tick()
+
+    def finish_focus(self, *, completed):
+        self.focus_timer.stop()
+        self.focus_until = None
+        self.chat.focus_clock.hide()
+        self.chat.focus_clock.clear()
+        self.focus_action.setText("집중 타이머")
+        self.record_pet_activity()
+        self.pet.set_stage("idle")
+        self.pet.play((40,) if completed else ())
+        self.chat.card("집중 완료" if completed else "집중 종료",
+                       "정해 둔 시간이 끝났다냥" if completed else "타이머를 멈췄다냥")
+        if completed and not self.chat.isVisible() and self.tray.supportsMessages():
+            self.tray.showMessage("모루", "집중 시간이 끝났다냥")
+
+    def focus_tick(self):
+        if self.focus_until is None:
+            return
+        remaining = self.focus_until - time.monotonic()
+        if remaining <= 0:
+            self.finish_focus(completed=True)
+            return
+        hours, remainder = divmod(int(remaining + 0.999), 3600)
+        minutes, seconds = divmod(remainder, 60)
+        clock = f"집중 중 · {hours:02}:{minutes:02}:{seconds:02}"
+        self.chat.focus_clock.setText(clock)
+        self.chat.focus_clock.show()
+        self.focus_action.setText(clock)
+
+    def diary(self):
+        value, accepted = QInputDialog.getMultiLineText(self.chat, "모루 일기", "오늘 기억하고 싶은 일", self.cfg["diary"])
+        if accepted:
+            self.cfg["diary"] = value
+            if self.cfg["remember"]:
+                self.save()
+
+    def pose(self):
+        path, _ = QFileDialog.getSaveFileName(self.chat, "현재 포즈 저장", "모루.png", "PNG (*.png)")
+        if path:
+            image = QImage(self.pet.size(), QImage.Format_ARGB32)
+            image.fill(QColor(0, 0, 0, 0))
+            painter = QPainter(image)
+            self.pet.draw(painter)
+            painter.end()
+            if not image.save(path, "PNG"):
+                self.chat.card("PNG 저장 실패", path)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("Moru")
+    app.setFont(QFont("맑은 고딕", 10))
+    controller = Controller(app, demo_icons="--demo-icons" in sys.argv)
+    if "--chat" in sys.argv:
+        controller.open_chat()
+    return app.exec()
+
