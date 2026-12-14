@@ -14,7 +14,7 @@ from datetime import date
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QFileInfo, QPoint, QRect, Qt, QTimer, QUrl, Signal, QObject
+from PySide6.QtCore import QAbstractNativeEventFilter, QFileInfo, QLocale, QPoint, QRect, Qt, QTimer, QUrl, Signal, QObject
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QTextOption
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
@@ -31,6 +31,12 @@ from .voice import MODEL_NAME, Voice, install_korean_pack, microphones, model_re
 PROJECT = Path(__file__).resolve().parent.parent
 EXAMPLES = (PROJECT / "examples").resolve()
 ROAM_IDLE_MS = 30_000
+SPEECH_STYLES = {
+    "cute": ("귀엽게", 0.26),
+    "plain": ("기본", 0.0),
+    "calm": ("차분하게", -0.12),
+}
+SPEECH_SAMPLE = "안녕, 나는 모루다냥. 오늘도 네 옆에 있을게냥."
 STYLE = """
 QDialog { background: #f7f6fb; color: #29253a; }
 QDialog#moruChat { background: transparent; }
@@ -421,7 +427,7 @@ class Controller(QObject):
 
     def load(self):
         defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True,
-                        voice_enabled=True, voice_device="", voice_autosend=False, speak_rate=0,
+                        voice_enabled=True, voice_device="", voice_autosend=False, speak_rate=0, speak_style="cute",
                         focus_seconds=1500,
                         chatgpt_host="", chatgpt_models={},
                         speak=False, date="", snacks=0, plays=0, mood=70, fullness=70, hat=False, reward_day="",
@@ -944,17 +950,22 @@ class Controller(QObject):
         legacy = Path(self.cfg["vosk"]) if self.cfg["vosk"] else None
         return legacy if legacy and model_ready(legacy) and not model_ready(managed) else managed
 
-    def make_speech(self, parent, volume, rate):
+    def make_speech(self, parent, volume, rate, style):
         try:
             from PySide6.QtTextToSpeech import QTextToSpeech
         except ImportError:
             return None
         speech = QTextToSpeech(parent)
-        for locale in speech.availableLocales():
-            if locale.name().startswith("ko"):
+        engines = dict.fromkeys((speech.engine(), *QTextToSpeech.availableEngines()))
+        for engine in engines:
+            if engine != speech.engine() and not speech.setEngine(engine):
+                continue
+            locale = next((value for value in speech.availableLocales() if value.language() == QLocale.Korean), None)
+            if locale is not None:
                 speech.setLocale(locale)
                 speech.setVolume(volume / 100)
                 speech.setRate(rate / 100)
+                speech.setPitch(SPEECH_STYLES.get(style, SPEECH_STYLES["cute"])[1])
                 return speech
         speech.deleteLater()
         return None
@@ -975,7 +986,9 @@ class Controller(QObject):
         if self.speech:
             self.speech.stop()
             self.speech.deleteLater()
-        self.speech = self.make_speech(self.chat, self.cfg["volume"], self.cfg["speak_rate"]) if self.cfg["speak"] else None
+        self.speech = self.make_speech(
+            self.chat, self.cfg["volume"], self.cfg["speak_rate"], self.cfg["speak_style"]
+        ) if self.cfg["speak"] else None
 
     def open_voice_settings_if_needed(self):
         if self.voice is None:
@@ -1205,6 +1218,11 @@ class Controller(QObject):
         conversation = QGroupBox("대화와 소리")
         conversation_form = QFormLayout(conversation)
         add_check(conversation_form, "speak", "모루 답변을 소리 내어 읽기")
+        voice_style = QComboBox(objectName="voiceStyle")
+        for key, (name, _) in SPEECH_STYLES.items():
+            voice_style.addItem(name, key)
+        voice_style.setCurrentIndex(max(0, voice_style.findData(self.cfg["speak_style"])))
+        conversation_form.addRow("목소리", voice_style)
         volume = QSpinBox(minimum=0, maximum=100, value=self.cfg["volume"], suffix="%")
         volume.setEnabled(checks["speak"].isChecked())
         checks["speak"].toggled.connect(volume.setEnabled)
@@ -1217,20 +1235,21 @@ class Controller(QObject):
         def preview_speech():
             if self.speech:
                 self.speech.stop()
-            speech = self.make_speech(dialog, volume.value(), rate.value())
+            speech = self.make_speech(dialog, volume.value(), rate.value(), voice_style.currentData())
             if speech:
                 old = getattr(dialog, "speech_preview", None)
                 if old:
                     old.stop()
                     old.deleteLater()
                 dialog.speech_preview = speech
-                speech.say("안녕, 모루다냥")
+                voice_status.setText(f"Windows 한국어 음성 · {speech.voice().name()}")
+                speech.say(SPEECH_SAMPLE)
             else:
                 voice_status.setText("설치된 한국어 읽기 음성이 없어요.")
 
         voice_status = label("", "sub")
         conversation_form.addRow(button("마이크 설정", lambda: self.voice_settings(dialog)),
-                                 button("음성 미리 듣기", preview_speech))
+                                 button("음성 미리 듣기", preview_speech, "previewSpeech"))
         conversation_form.addRow(voice_status)
         layout.addWidget(conversation)
 
@@ -1276,7 +1295,8 @@ class Controller(QObject):
             return
         reindex = self.cfg["examples"] != checks["examples"].isChecked()
         self.cfg.update({key: widget.isChecked() for key, widget in checks.items()})
-        self.cfg.update(size=size.currentData(), volume=volume.value(), speak_rate=rate.value(), shortcuts=shortcuts)
+        self.cfg.update(size=size.currentData(), volume=volume.value(), speak_rate=rate.value(),
+                        speak_style=voice_style.currentData(), shortcuts=shortcuts)
         if not self.cfg["remember"]:
             self.cfg["diary"] = ""
         if reindex and not self.cfg["examples"] and self.current and self.current.path.is_relative_to(EXAMPLES):

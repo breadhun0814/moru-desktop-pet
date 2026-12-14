@@ -28,7 +28,7 @@ Gemini 구독 연동은 Google이 지정한 참여 앱에서 이용할 수 있�
 
 대화창의 **음성 설정**에서 한국어 음성 팩(약 83 MB)을 한 번 설치하세요. 사용할 마이크를 고르고 저장한 뒤 **마이크** 버튼을 누른 채 말하면 인식된 문장이 입력란에 나타나요. **인식한 문장을 바로 보내기**를 켜면 버튼을 놓았을 때 전송돼요. 음성 인식은 Windows PC에서 처리해요. [Vosk 한국어 음성 팩](https://alphacephei.com/vosk/models)
 
-**설정 → 대화와 소리**에서 Windows 한국어 음성으로 답변을 읽도록 켜고 볼륨과 읽기 속도를 조절할 수 있어요.
+**설정 → 대화와 소리**에서 Windows 한국어 음성으로 답변을 읽도록 켤 수 있어요. 기본 목소리는 **귀엽게**이며, **기본** 또는 **차분하게**로 바꿀 수 있어요. **음성 미리 듣기**로 골라 보고 볼륨과 읽기 속도를 조절하세요. 이 기능은 Windows에 설치된 한국어 읽기 음성을 사용해요. [Windows 한국어 음성 설치 안내](https://support.microsoft.com/en-gb/accessibility/windows/narrator/appendix-a-supported-languages-and-voices)
 
 ## Windows에서 개발 실행
 
