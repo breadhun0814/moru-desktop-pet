@@ -9,6 +9,6 @@ if exist "%~dp0.venv\Scripts\pythonw.exe" (
   start "" "%~dp0.venv\Scripts\pythonw.exe" -m moru %*
   exit /b
 )
-echo Set up the source environment as described in README.md, or use Moru-Windows-x64.zip.
+echo Set up the source environment as described in README.md, or download Moru-Windows-x64.exe from GitHub Releases.
 pause
 

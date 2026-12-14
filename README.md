@@ -24,5 +24,9 @@ Gemini 구독 연동은 Google이 지정한 참여 앱에서 이용할 수 있�
 
 ## Windows에서 개발 실행
 
-Python 3.12가 설치된 환경에서 프로젝트의 Setup-Moru.ps1을 실행한 뒤 Start-Moru.cmd를 실행하세요. 음성 인식은 Vosk가 설정된 기존 환경에서 사용할 수 있어요.
+Windows 10·11 x64에서는 GitHub Releases의 **Moru-Windows-x64.exe**를 다운로드하고 실행하면 돼요. **Moru-Windows-x64-Portable.zip**은 압축을 푼 다음 안의 **Moru.exe**를 실행하세요. [Windows 다운로드](https://github.com/breadhun0814/moru-desktop-pet/releases/latest)
+
+소스에서 실행하려면 Python 3.12가 설치된 환경에서 Setup-Moru.ps1을 실행한 뒤 Start-Moru.cmd를 실행하세요. 음성 인식은 Vosk 한국어 모델이 설정된 환경에서 사용할 수 있어요.
+
+배포 파일을 다시 빌드하려면 Windows x64의 Python 3.12 환경에 `packaging/requirements.txt`를 설치한 뒤 `./Build-Moru.ps1 -PythonExe .venv/Scripts/python.exe`를 실행하세요. 실행 파일과 포터블 폴더가 `.build/dist`에 생겨요.
 

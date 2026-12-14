@@ -1,4 +1,5 @@
 .venv/
+.build/
 .models/
 runtime/
 __pycache__/
