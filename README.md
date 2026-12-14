@@ -2,6 +2,8 @@
 
 모루를 왼쪽 버튼으로 잡아 끌고, 우클릭해서 **대화하기**를 열어요. 파일을 모루 위에 놓으면 파일 아이콘으로 놀아요. 숨긴 모루는 **Ctrl+Alt+M** 또는 작업 표시줄의 모루 아이콘으로 다시 표시할 수 있어요.
 
+우클릭 메뉴의 **화면 캡처**를 누르면 Windows 캡처 도구가 열려요.
+
 30초 동안 조작하지 않으면 좌우로 산책해요. 산책 중에는 40가지 행동을 무작위 순서로 하고, 화면 끝에서는 벽을 잠깐 올랐다가 내려와 방향을 바꿔요. 설정에서 자율 산책을 끄거나 크기를 조절할 수 있어요.
 
 ## 파일 찾기
@@ -38,6 +40,8 @@ Gemini 구독 연동은 Google이 지정한 참여 앱에서 이용할 수 있�
 **설정 → 대화와 소리 → 모루 답변을 소리 내어 읽기**를 켜세요. 공식 Windows 배포본의 **자연스러운 한국어** 목소리는 다운로드 파일에 포함되며 PC에서 직접 음성을 만들어요. **음성 미리 듣기**로 확인하고 볼륨과 읽기 속도를 조절할 수 있어요. Windows 기본 음성도 선택할 수 있어요. [Supertonic 음성 모델과 라이선스](https://huggingface.co/Supertone/supertonic-3)
 
 ## Windows에서 개발 실행
+
+다른 PC에서 개발을 이어가려면 [개발 인수인계서](HANDOFF.md)를 먼저 확인하세요.
 
 Windows 10·11 x64에서는 GitHub Releases의 **Moru-Windows-x64.exe**를 다운로드하고 실행하면 돼요. **Moru-Windows-x64-Portable.zip**은 압축을 푼 다음 안의 **Moru.exe**를 실행하세요. [Windows 다운로드](https://github.com/breadhun0814/moru-desktop-pet/releases/latest)
 
