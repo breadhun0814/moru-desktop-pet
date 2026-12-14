@@ -16,6 +16,8 @@
 
 계정 관리의 **연결 테스트**에서 선택한 모델이 실제로 답하는지 확인하세요. 대화창 상단에서 **ChatGPT 대화**를 선택한 뒤 말이나 글을 보내면 모루가 냥체로 답해요. **내 PC** 모드에서는 파일 검색과 모루 행동을 처리해요. ChatGPT에는 보낸 대화 문장만 전달돼요. [ChatGPT 구독 연동 문서](https://developers.openai.com/siwc/token-sharing-open-source)
 
+긴 질문은 입력란에서 여러 줄로 읽을 수 있어요. **Shift+Enter**로 줄을 바꾸고 **Enter**로 보내세요. 답변 생성이 중간에 멈추면 모루가 받은 부분과 중단 안내를 함께 표시해요.
+
 Gemini 구독 연동은 Google이 지정한 참여 앱에서 이용할 수 있어요. Claude의 소비자 구독 로그인은 Anthropic 공식 앱에서 제공돼요. 모루 설정에서 각 공식 경로를 열 수 있어요. [Google AI Ultra 참여 앱](https://aistudio.google.com/docs/google-ai-plan-in-other-apps) · [Claude 인증 정책](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)
 
 ## 집중 타이머

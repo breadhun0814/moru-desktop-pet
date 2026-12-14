@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+from math import ceil
 import os
 import random
 import subprocess
@@ -14,10 +15,10 @@ from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QFileInfo, QPoint, QRect, Qt, QTimer, QUrl, Signal, QObject
-from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QTextOption
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
-    QLabel, QLineEdit, QListWidget, QMenu, QPushButton, QScrollArea, QSpinBox,
+    QLabel, QListWidget, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTextEdit,
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
@@ -49,8 +50,9 @@ QFrame#card { background: #ffffff; border: 1px solid #e5dff0; border-radius: 11p
 QFrame#userCard { background: #eee8fa; border-radius: 11px; }
 QScrollArea { border: none; background: transparent; }
 QWidget#messages, QWidget#viewport { background: transparent; }
-QLineEdit, QSpinBox, QListWidget { background: white; border: 1px solid #d9d0e8; border-radius: 7px; padding: 6px; }
-QLineEdit:focus { border: 2px solid #8064b1; }
+QPlainTextEdit, QSpinBox, QListWidget { background: white; border: 1px solid #d9d0e8; border-radius: 7px; padding: 6px; }
+QPlainTextEdit:focus { border: 2px solid #8064b1; }
+QTextEdit#chatMessage { background: transparent; border: none; padding: 0; }
 QPushButton { background: #eeebf7; color: #42345b; border: none; border-radius: 7px; padding: 7px 11px; }
 QPushButton:hover { background: #e5dcf4; }
 QPushButton:disabled { color: #867d95; background: #f0edf3; }
@@ -131,6 +133,49 @@ class Jobs(QObject):
         self.pool.shutdown(cancel_futures=True, wait=False)
 
 
+class Composer(QPlainTextEdit):
+    send_requested = Signal()
+
+    def __init__(self):
+        super().__init__(placeholderText="모루에게 할 말을 입력하세요")
+        self.composing = False
+        self.setObjectName("chatInput")
+        self.setAccessibleName("대화 입력")
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.setFixedHeight(70)
+
+    def inputMethodEvent(self, event):
+        self.composing = bool(event.preeditString())
+        super().inputMethodEvent(event)
+
+    def keyPressEvent(self, event):
+        if (event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and not self.composing and not event.modifiers() & Qt.ShiftModifier):
+            self.send_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class MessageText(QTextEdit):
+    def __init__(self, text):
+        super().__init__(objectName="chatMessage", readOnly=True)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.document().setDocumentMargin(0)
+        self.document().documentLayout().documentSizeChanged.connect(self.update_height)
+        self.setPlainText(text)
+        self.update_height(self.document().size())
+
+    def update_height(self, size):
+        self.setFixedHeight(max(self.fontMetrics().height(), ceil(size.height())))
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 class Chat(QDialog):
     submitted = Signal(str)
 
@@ -173,6 +218,12 @@ class Chat(QDialog):
         self.feed.setContentsMargins(0, 6, 8, 6)
         self.feed.setAlignment(Qt.AlignTop)
         self.scroll.setWidget(self.messages)
+        self.card_scroll_target = None
+        self.card_scroll_timer = QTimer(self, interval=30, singleShot=True, timeout=self.scroll_to_card)
+        scroll_bar = self.scroll.verticalScrollBar()
+        scroll_bar.rangeChanged.connect(self.schedule_card_scroll)
+        scroll_bar.actionTriggered.connect(self.release_card_scroll)
+        scroll_bar.sliderPressed.connect(self.release_card_scroll)
         layout.addWidget(self.scroll, 1)
         examples = QPushButton("예시 명령")
         examples.setAutoDefault(False)
@@ -192,12 +243,11 @@ class Chat(QDialog):
         self.chatgpt_hint = label("", "sub")
         actions.addWidget(self.chatgpt_hint)
         layout.addLayout(actions)
+        self.input = Composer()
+        self.input.send_requested.connect(self.send)
+        layout.addWidget(self.input)
         compose = QHBoxLayout()
-        self.input = QLineEdit(placeholderText="모루에게 할 말을 입력하세요")
-        self.input.setObjectName("chatInput")
-        self.input.setAccessibleName("대화 입력")
-        self.input.returnPressed.connect(self.send)
-        compose.addWidget(self.input, 1)
+        compose.addWidget(label("Shift+Enter 줄바꿈", "sub"), 1)
         self.mic = QPushButton("마이크")
         self.mic.setObjectName("voiceMic")
         self.mic.setAutoDefault(False)
@@ -232,12 +282,15 @@ class Chat(QDialog):
 
     def fill(self, text):
         self.mode.setCurrentIndex(0)
-        self.input.setText(text)
+        self.input.setPlainText(text)
         self.input.setFocus()
 
     def send(self):
-        text = self.input.text().strip()
-        if text:
+        text = self.input.toPlainText()
+        if text.strip():
+            if self.controller.waiting_for_chatgpt(text, self.mode.currentData()):
+                self.status.setText("앞 질문의 답변이 아직 진행 중이에요. 이 질문은 입력란에 남겨뒀어요.")
+                return
             self.input.clear()
             self.submitted.emit(text)
 
@@ -247,17 +300,25 @@ class Chat(QDialog):
         layout.setContentsMargins(12, 8, 12, 9)
         layout.addWidget(label(title, "label"))
         if text:
-            layout.addWidget(label(text, selectable=True))
+            layout.addWidget(MessageText(text) if "\n" in text or len(text) > 160 else label(text, selectable=True))
+        self.card_scroll_target = (frame, show_top)
         self.feed.addWidget(frame)
-
-        def scroll_to_card():
-            if self.feed.itemAt(self.feed.count() - 1).widget() != frame:
-                return
-            scroll = self.scroll.verticalScrollBar()
-            scroll.setValue(frame.y() if show_top else scroll.maximum())
-
-        QTimer.singleShot(30, scroll_to_card)
+        self.schedule_card_scroll()
         return layout
+
+    def schedule_card_scroll(self):
+        if self.card_scroll_target is not None:
+            self.card_scroll_timer.start()
+
+    def scroll_to_card(self):
+        if self.card_scroll_target is not None:
+            frame, show_top = self.card_scroll_target
+            scroll = self.scroll.verticalScrollBar()
+            scroll.setValue(frame.y() if show_top or frame.height() > self.scroll.viewport().height() else scroll.maximum())
+
+    def release_card_scroll(self):
+        self.card_scroll_target = None
+        self.card_scroll_timer.stop()
 
 
 class ShowMoruHotkey(QAbstractNativeEventFilter):
@@ -605,6 +666,11 @@ class Controller(QObject):
         self.chat.chatgpt_hint.setText(status if remote else "PC 안에서 처리")
         self.chat.input.setPlaceholderText("ChatGPT에 보낼 말" if remote else "파일명 또는 모루 행동 입력")
 
+    def waiting_for_chatgpt(self, text, mode):
+        return "chatgpt" in self.jobs.active and (
+            mode == "chatgpt" or parse(text, self.cfg["shortcuts"]).kind == "chat"
+        )
+
     def chatgpt_status(self):
         if self.subscription.connected():
             return self.chatgpt_health or "로그인됨 · 답변 미확인"
@@ -681,9 +747,9 @@ class Controller(QObject):
             self.chat.status.setText(self.search_status())
             turn, self.chatgpt_pending = self.chatgpt_pending, None
             if error is None and turn:
-                self.chatgpt_health = "ChatGPT 응답 확인됨"
-                self.chatgpt_history = [*self.chatgpt_history[-8:], turn, {"role": "assistant", "content": value}]
-                self.show_result(Result("pet", value, actions=(36,)))
+                self.chatgpt_health = "ChatGPT 일부 응답 수신" if value.notice else "ChatGPT 응답 확인됨"
+                self.chatgpt_history = [*self.chatgpt_history[-8:], turn, {"role": "assistant", "content": value.text}]
+                self.show_result(Result("chatgpt", value.text, actions=(36,)), notice=value.notice)
             elif not isinstance(error, Cancelled):
                 self.chatgpt_health = "ChatGPT 응답 오류"
                 self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else "대화 요청을 처리하지 못했어요.")
@@ -693,7 +759,7 @@ class Controller(QObject):
             if channel == "chatgpt-account":
                 self.chatgpt_health = ""
             elif channel == "chatgpt-probe":
-                self.chatgpt_health = "ChatGPT 응답 확인됨" if error is None else "ChatGPT 응답 오류"
+                self.chatgpt_health = "ChatGPT 응답 확인됨" if error is None and not value.notice else "ChatGPT 응답 오류"
             self.refresh_chatgpt_hint()
             if self.chatgpt_settings_refresh:
                 self.chatgpt_settings_refresh(channel, value, error)
@@ -731,11 +797,11 @@ class Controller(QObject):
             self.chat.status.setText(self.search_status())
             if value:
                 mode = self.voice_mode
-                if self.cfg["voice_autosend"]:
+                if self.cfg["voice_autosend"] and not self.waiting_for_chatgpt(value, mode):
                     self.submit(value, via_voice=True, mode=mode)
                 else:
                     self.chat.mode.setCurrentIndex(max(0, self.chat.mode.findData(mode)))
-                    self.chat.input.setText(value)
+                    self.chat.input.setPlainText(value)
                     self.chat.input.setFocus()
                     self.chat.status.setText("인식된 문장을 확인하고 보내기를 눌러 주세요.")
             else:
@@ -781,7 +847,7 @@ class Controller(QObject):
         tag = " · 예제" if doc and doc.path.is_relative_to(EXAMPLES) else ""
         self.chat.current.setText(f"현재 자료 · {doc.path.name}{tag}" if doc else "현재 자료 없음")
 
-    def show_result(self, result: Result):
+    def show_result(self, result: Result, *, notice=""):
         if result.doc:
             self.set_current(result.doc)
         self.chat.status.setText(self.search_status())
@@ -791,9 +857,12 @@ class Controller(QObject):
         self.pet.set_stage(stage, 0 if kind == "choice" else 27)
         if kind == "copied":
             QTimer.singleShot(500, lambda: self.drop_copy_prop(result.path) if self.pet.stage == "copied" else None)
+        message = result.message if kind == "chatgpt" else cat_speech(result.message)
         card = self.chat.card({"choice": "파일명 검색 결과", "copied": "복사 완료", "selected": "선택한 파일",
                               "evidence": "문서 근거 검색", "error": "파일 작업 실패", "path": "경로 안내"
-                              }.get(kind, "모루"), cat_speech(result.message), show_top=bool(result.candidates))
+                              }.get(kind, "모루"), message, show_top=bool(result.candidates))
+        if notice:
+            card.addWidget(label(notice, "status", selectable=True))
         if result.candidates:
             self.pending = self.latest_command
             for item in result.candidates:
@@ -831,7 +900,7 @@ class Controller(QObject):
         if result.actions:
             self.perform(result.actions)
         if self.speech and not self.focus_until:
-            self.speech.say(cat_speech(result.message))
+            self.speech.say(message)
 
     def copy_selected(self, doc):
         self.invalidate_choices()
@@ -1312,8 +1381,9 @@ class Controller(QObject):
             if error:
                 status.setText(str(error) if isinstance(error, ChatGPTError) else "ChatGPT 연결 요청을 완료하지 못했어요.")
             elif channel == "chatgpt-probe":
-                status.setText("선택한 ChatGPT 모델의 실제 답변을 확인했어요.")
-                self.chat.mode.setCurrentIndex(self.chat.mode.findData("chatgpt"))
+                status.setText(value.notice or "선택한 ChatGPT 모델의 실제 답변을 확인했어요.")
+                if not value.notice:
+                    self.chat.mode.setCurrentIndex(self.chat.mode.findData("chatgpt"))
             elif channel == "chatgpt-account":
                 load_accounts()
                 load_models()

@@ -11,7 +11,9 @@ import secrets
 import tempfile
 import time
 import webbrowser
+from dataclasses import dataclass
 from ctypes import wintypes
+from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from contextlib import contextmanager
@@ -38,6 +40,12 @@ class ChatGPTError(Exception):
         super().__init__(message)
 
 
+@dataclass(frozen=True)
+class ChatGPTAnswer:
+    text: str
+    notice: str = ""
+
+
 def response_error(value, status=0, request_id=""):
     value = value if isinstance(value, dict) else {}
     code = str(value.get("code") or value.get("error") or "")
@@ -50,6 +58,7 @@ def response_error(value, status=0, request_id=""):
         "subscription_sharing_invalid_user": "ChatGPT가 로그인 상태를 확인하지 못했어요. 계정을 다시 연결해 주세요.",
         "chatpass_v2_scope_not_authorized": "현재 연결에 ChatGPT 구독 사용 권한이 없어요. 구독 사용을 다시 승인해 주세요.",
         "model_not_found": "선택한 모델을 사용할 수 없어요. 계정 관리에서 모델을 다시 골라 주세요.",
+        "context_length_exceeded": "선택한 모델이 한 번에 읽을 수 있는 길이를 넘었어요. 질문을 나눠 보내 주세요.",
     }
     messages = {
         401: "ChatGPT 로그인 상태를 확인하지 못했어요. 계정을 다시 연결해 주세요.",
@@ -335,14 +344,16 @@ class Subscription:
             model = self.models(account_id, cancel)[0][0]
         check(cancel)
         payload = dict(model=model, store=False, stream=True, input=history,
-                       instructions="너는 Windows 데스크톱의 회색 고양이 모루야. 짧고 친근한 한국어 냥체로 대답해. "
-                                    "‘좋다냥’, ‘같이 해보자냥’처럼 모든 문장 끝을 냥으로 끝내.")
+                       instructions="너는 Windows 데스크톱의 회색 고양이 모루야. 친근한 한국어 냥체로 대답해. "
+                                    "한 메시지에 질문이 여럿이면 각각을 빠짐없이 답해. "
+                                    "사용자가 원하는 길이와 형식을 따르고, 설명에 필요한 분량을 써. "
+                                    "일반 대화 문장은 ‘좋다냥’처럼 끝내고, 코드는 원래 형식을 유지해.")
         with self.api_response(account_id, "/responses", cancel, payload=payload) as response:
             return completion(response, cancel)
 
 
-def completion(response, cancel):
-    parts, event_data = [], []
+def response_events(response, cancel):
+    event_data = []
     for line in response:
         check(cancel)
         line = line.rstrip(b"\r\n")
@@ -353,25 +364,51 @@ def completion(response, cancel):
         value = b"\n".join(event_data)
         event_data.clear()
         if value == b"[DONE]":
+            return
+        yield json.loads(value)
+    if event_data and event_data != [b"[DONE]"]:
+        yield json.loads(b"\n".join(event_data))
+
+
+def response_text(result):
+    return "".join(
+        part.get("text") or part.get("refusal") or ""
+        for item in result.get("output", [])
+        for part in item.get("content", [])
+    )
+
+
+def completion(response, cancel):
+    parts = []
+    text = ""
+    error = ChatGPTError("ChatGPT 답변 전송이 끝나기 전에 끊겼어요.")
+    try:
+        for event in response_events(response, cancel):
+            kind = event.get("type")
+            if kind in {"response.output_text.delta", "response.refusal.delta"}:
+                parts.append(event["delta"])
+                continue
+            if kind not in {"response.completed", "response.incomplete", "response.failed", "error"}:
+                continue
+            result = event.get("response", {})
+            text = response_text(result) or "".join(parts)
+            if kind == "response.completed" and text.strip():
+                return ChatGPTAnswer(text)
+            reason = (result.get("incomplete_details") or {}).get("reason")
+            if reason == "max_output_tokens":
+                error = ChatGPTError("선택한 모델의 답변 길이 한도에 도달했어요.")
+            elif kind == "response.incomplete":
+                error = ChatGPTError("ChatGPT가 답변을 끝까지 생성하지 못했어요.")
+            elif kind != "response.completed":
+                request_id = getattr(response, "headers", {}).get("x-request-id", "")
+                error = response_error(result.get("error") or event, request_id=request_id)
+            else:
+                error = ChatGPTError("ChatGPT가 읽을 수 있는 답변을 보내지 않았어요.")
             break
-        event = json.loads(value)
-        kind = event.get("type")
-        if kind in {"response.output_text.delta", "response.refusal.delta"}:
-            parts.append(event["delta"])
-        elif kind == "response.completed":
-            if not parts:
-                parts = [
-                    part.get("text") or part.get("refusal") or ""
-                    for item in event.get("response", {}).get("output", [])
-                    for part in item.get("content", [])
-                ]
-            answer = "".join(parts).strip()
-            if answer:
-                return answer
-            break
-        elif kind in {"response.failed", "response.incomplete", "error"}:
-            error = event.get("response", {}).get("error") or event
-            request_id = getattr(response, "headers", {}).get("x-request-id", "")
-            raise response_error(error, request_id=request_id)
-    raise ChatGPTError("ChatGPT 답변을 끝까지 받지 못했어요. 다시 시도해 주세요.")
+    except (OSError, IncompleteRead, ValueError):
+        pass
+    text = text or "".join(parts)
+    if text.strip():
+        return ChatGPTAnswer(text, f"{error} 받은 부분은 위에 남겨뒀어요.")
+    raise error
 
