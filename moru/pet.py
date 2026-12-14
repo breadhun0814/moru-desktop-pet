@@ -14,8 +14,8 @@ PROPS = {9: "간식", 10: "물", 17: "✦", 20: "힘내!", 21: "●", 22: "▦",
 STAGE = {"attention": "!", "search": "▦", "choice": "?", "copy": "▤",
          "copied": "▤", "answer": "▣", "path": "▱", "empty": "…", "idle": ""}
 
-ACTION_DURATION = {2: 19, 3: 19, 8: 50, 12: 19, 13: 42, 17: 19, 24: 19, 25: 38}
-ACTION_FRAMES = {8: 32, 13: 20, 25: 24}
+ACTION_DURATION = {2: 19, 3: 19, 8: 50, 12: 19, 13: 42, 17: 19, 24: 19, 25: 38, 38: 38}
+ACTION_FRAMES = {8: 32, 13: 20, 25: 24, 38: 24}
 LANDING_FRAMES = 12
 LANDING_TICKS_PER_FRAME = 2
 LANDING_CONTACT_FRAME = 4

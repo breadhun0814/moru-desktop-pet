@@ -14,9 +14,9 @@ from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QFileInfo, QPoint, QRect, Qt, QTimer, QUrl, Signal, QObject
-from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QListWidget, QMenu, QPushButton, QScrollArea, QSpinBox,
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
@@ -25,6 +25,7 @@ from .chatgpt import ChatGPTError, Subscription
 from .dialogue import ACTIONS, Command, Result, build_graph, cat_speech, invoke, parse, pet_reply
 from .library import Cancelled, check, local_drives, personal_folders, scan, system_search_exclusions
 from .pet import IconGhost, Pet, desktop_icon_at
+from .voice import MODEL_NAME, Voice, install_korean_pack, microphones, model_ready
 
 PROJECT = Path(__file__).resolve().parent.parent
 EXAMPLES = (PROJECT / "examples").resolve()
@@ -182,7 +183,12 @@ class Chat(QDialog):
         examples.setMenu(hints)
         actions = QHBoxLayout()
         actions.addWidget(examples)
-        actions.addStretch(1)
+        self.mode = QComboBox(objectName="chatMode")
+        self.mode.addItem("내 PC", "local")
+        self.mode.addItem("ChatGPT 대화", "chatgpt")
+        self.mode.setAccessibleName("대화 모드")
+        self.mode.currentIndexChanged.connect(controller.refresh_chatgpt_hint)
+        actions.addWidget(self.mode)
         self.chatgpt_hint = label("", "sub")
         actions.addWidget(self.chatgpt_hint)
         layout.addLayout(actions)
@@ -193,11 +199,13 @@ class Chat(QDialog):
         self.input.returnPressed.connect(self.send)
         compose.addWidget(self.input, 1)
         self.mic = QPushButton("마이크")
+        self.mic.setObjectName("voiceMic")
         self.mic.setAutoDefault(False)
         self.mic.setAccessibleName("마이크를 누른 채 말하기")
         self.mic.setToolTip("누른 채 말하고 놓으면 전송")
         self.mic.pressed.connect(controller.start_voice)
         self.mic.released.connect(controller.end_voice)
+        self.mic.clicked.connect(controller.open_voice_settings_if_needed)
         self.mic.hide()
         compose.addWidget(self.mic)
         compose.addWidget(button("보내기", self.send, "send"))
@@ -223,6 +231,7 @@ class Chat(QDialog):
         painter.fillRect(15, self.tail_y - 9, 4, 18, fill)
 
     def fill(self, text):
+        self.mode.setCurrentIndex(0)
         self.input.setText(text)
         self.input.setFocus()
 
@@ -282,6 +291,11 @@ class Controller(QObject):
         self.chatgpt_history = []
         self.chatgpt_pending = None
         self.chatgpt_settings_refresh = None
+        self.chatgpt_health = ""
+        self.voice_settings_refresh = None
+        self.voice_problem = ""
+        self.voice_mode = "local"
+        self.voice_timeout = QTimer(self, interval=30_000, singleShot=True, timeout=self.end_voice)
         self.docs = {}
         self.current = None
         self.pending = None
@@ -308,6 +322,7 @@ class Controller(QObject):
         self.pet.walk_finished.connect(self.choose_roaming_action)
         self.pet.auto_motion_finished.connect(self.resume_roaming)
         self.chat.finished.connect(self.record_pet_activity)
+        self.chat.finished.connect(self.abort_recording)
         self.voice = None
         self.speech = None
         self.focus_until = None
@@ -345,6 +360,7 @@ class Controller(QObject):
 
     def load(self):
         defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True,
+                        voice_enabled=True, voice_device="", voice_autosend=False, speak_rate=0,
                         focus_seconds=1500,
                         chatgpt_host="", chatgpt_models={},
                         speak=False, date="", snacks=0, plays=0, mood=70, fullness=70, hat=False, reward_day="",
@@ -411,7 +427,6 @@ class Controller(QObject):
         menu.addAction("돌보기 · 일일 미션", self.care)
         self.focus_action = menu.addAction("집중 타이머", self.focus)
         menu.addAction("모루 일기", self.diary)
-        menu.addAction("현재 포즈 PNG 저장", self.pose)
         if self.demo_icons:
             menu.addAction("데모 아이콘으로 장난", self.demo)
         menu.addSeparator()
@@ -547,12 +562,17 @@ class Controller(QObject):
         self.deferred = None
         self.pet.set_stage("idle")
         self.chatgpt_pending = None
+        self.abort_recording()
         self.chat.stop.setEnabled(False)
         self.chat.status.setText(f"취소됨 · 활성 색인 {len(self.docs)}개")
         self.chat.card("모루", "요청을 취소했다냥")
 
-    def submit(self, text, via_voice=False):
+    def submit(self, text, via_voice=False, mode=None):
         self.chat.card("나 · 음성" if via_voice else "나", text, user=True)
+        mode = mode or self.chat.mode.currentData()
+        if mode == "chatgpt":
+            self.submit_chatgpt(text)
+            return
         self.invalidate_choices()
         self.jobs.cancel("delivery")
         command = parse(text, self.cfg["shortcuts"])
@@ -580,13 +600,22 @@ class Controller(QObject):
         self.run(command, text)
 
     def refresh_chatgpt_hint(self):
-        connected = self.subscription.connected()
-        self.chat.chatgpt_hint.setText("ChatGPT 연결됨 · ‘모루야,’로 대화" if connected else "")
-        self.chat.input.setPlaceholderText("파일명 입력 또는 ‘모루야,’로 대화" if connected else "찾고 싶은 파일명 입력")
+        remote = self.chat.mode.currentData() == "chatgpt"
+        status = self.chatgpt_status()
+        self.chat.chatgpt_hint.setText(status if remote else "PC 안에서 처리")
+        self.chat.input.setPlaceholderText("ChatGPT에 보낼 말" if remote else "파일명 또는 모루 행동 입력")
+
+    def chatgpt_status(self):
+        if self.subscription.connected():
+            return self.chatgpt_health or "로그인됨 · 답변 미확인"
+        if self.subscription.active:
+            return "구독 승인 또는 재로그인 필요"
+        return "ChatGPT 미연결"
 
     def submit_chatgpt(self, prompt):
         if not self.subscription.connected() or not prompt:
-            self.show_result(Result("pet", "대화하려면 설정에서 ChatGPT 구독 계정을 연결해 달라냥", actions=(36,)))
+            card = self.chat.card("ChatGPT", "계정 관리에서 로그인과 구독 사용 승인을 마쳐 달라냥")
+            card.addWidget(button("계정 관리", lambda: self.chatgpt_settings(self.chat)))
             return
         account = self.subscription.active
         model = self.cfg["chatgpt_models"].get(account, "")
@@ -627,6 +656,10 @@ class Controller(QObject):
 
     def on_progress(self, channel, serial, stage):
         job = self.jobs.active.get(channel)
+        if job and job[0] == serial and channel == "voice-pack":
+            if self.voice_settings_refresh:
+                self.voice_settings_refresh("progress", stage)
+            return
         if job and job[0] == serial and stage == "copy":
             self.pet.set_stage("copy")
             self.chat.status.setText("바탕화면에 복사하고 있어요…")
@@ -648,15 +681,34 @@ class Controller(QObject):
             self.chat.status.setText(self.search_status())
             turn, self.chatgpt_pending = self.chatgpt_pending, None
             if error is None and turn:
+                self.chatgpt_health = "ChatGPT 응답 확인됨"
                 self.chatgpt_history = [*self.chatgpt_history[-8:], turn, {"role": "assistant", "content": value}]
                 self.show_result(Result("pet", value, actions=(36,)))
             elif not isinstance(error, Cancelled):
+                self.chatgpt_health = "ChatGPT 응답 오류"
                 self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else "대화 요청을 처리하지 못했어요.")
+            self.refresh_chatgpt_hint()
             return
-        if channel in ("chatgpt-account", "chatgpt-models"):
+        if channel in ("chatgpt-account", "chatgpt-models", "chatgpt-probe"):
+            if channel == "chatgpt-account":
+                self.chatgpt_health = ""
+            elif channel == "chatgpt-probe":
+                self.chatgpt_health = "ChatGPT 응답 확인됨" if error is None else "ChatGPT 응답 오류"
             self.refresh_chatgpt_hint()
             if self.chatgpt_settings_refresh:
                 self.chatgpt_settings_refresh(channel, value, error)
+            elif error and not isinstance(error, Cancelled):
+                self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else "계정 연결 요청을 처리하지 못했어요.")
+            return
+        if channel == "voice-pack":
+            if error is None:
+                self.cfg["voice_enabled"] = True
+                self.save()
+                self.configure_voice()
+            elif self.voice_settings_refresh is None and not isinstance(error, Cancelled):
+                self.chat.card("음성 팩", f"한국어 음성 팩을 설치하지 못했어요. {error}")
+            if self.voice_settings_refresh:
+                self.voice_settings_refresh("finished", error)
             return
         if error:
             if not isinstance(error, Cancelled):
@@ -676,8 +728,16 @@ class Controller(QObject):
         elif channel == "command":
             self.show_result(value)
         elif channel == "voice":
+            self.chat.status.setText(self.search_status())
             if value:
-                self.submit(value, via_voice=True)
+                mode = self.voice_mode
+                if self.cfg["voice_autosend"]:
+                    self.submit(value, via_voice=True, mode=mode)
+                else:
+                    self.chat.mode.setCurrentIndex(max(0, self.chat.mode.findData(mode)))
+                    self.chat.input.setText(value)
+                    self.chat.input.setFocus()
+                    self.chat.status.setText("인식된 문장을 확인하고 보내기를 눌러 주세요.")
             else:
                 self.chat.card("음성 입력", "인식된 말이 없어요. 마이크를 누른 채 말하거나 텍스트를 입력해 주세요.")
         elif channel == "icon" and value and not self.pet.ghost:
@@ -810,52 +870,162 @@ class Controller(QObject):
         self.app.clipboard().setText(str(path))
         self.chat.status.setText("경로를 클립보드에 복사했어요.")
 
+    def voice_model(self):
+        managed = self.home / "speech" / MODEL_NAME
+        legacy = Path(self.cfg["vosk"]) if self.cfg["vosk"] else None
+        return legacy if legacy and model_ready(legacy) and not model_ready(managed) else managed
+
+    def make_speech(self, parent, volume, rate):
+        try:
+            from PySide6.QtTextToSpeech import QTextToSpeech
+        except ImportError:
+            return None
+        speech = QTextToSpeech(parent)
+        for locale in speech.availableLocales():
+            if locale.name().startswith("ko"):
+                speech.setLocale(locale)
+                speech.setVolume(volume / 100)
+                speech.setRate(rate / 100)
+                return speech
+        speech.deleteLater()
+        return None
+
     def configure_voice(self):
-        self.chat.mic.hide()
+        self.abort_recording()
         self.voice = None
-        if self.cfg["vosk"]:
+        self.voice_problem = ""
+        model = self.voice_model()
+        if self.cfg["voice_enabled"] and model_ready(model):
             try:
-                from .voice import Voice
-                self.voice = Voice(self.cfg["vosk"])
-                self.chat.mic.show()
-            except Exception as exc:
-                self.chat.card("음성 입력을 사용할 수 없어요", str(exc))
-        self.speech = None
-        if self.cfg["speak"]:
+                self.voice = Voice(model, self.cfg["voice_device"])
+            except (ImportError, OSError, ValueError) as exc:
+                self.voice_problem = str(exc)
+        self.chat.mic.setText("마이크" if self.voice else "음성 설정")
+        self.chat.mic.setToolTip("누르는 동안만 녹음해요. 최대 30초예요." if self.voice else "마이크와 한국어 음성 팩 설정")
+        self.chat.mic.setAccessibleName("누르고 말하기" if self.voice else "음성 설정")
+        if self.speech:
+            self.speech.stop()
+            self.speech.deleteLater()
+        self.speech = self.make_speech(self.chat, self.cfg["volume"], self.cfg["speak_rate"]) if self.cfg["speak"] else None
+
+    def open_voice_settings_if_needed(self):
+        if self.voice is None:
+            self.voice_settings(self.chat)
+
+    def abort_recording(self):
+        self.voice_timeout.stop()
+        voice = getattr(self, "voice", None)
+        if voice and voice.stream:
             try:
-                from PySide6.QtTextToSpeech import QTextToSpeech
-                speech = QTextToSpeech(self)
-                for locale in speech.availableLocales():
-                    if locale.name().startswith("ko"):
-                        speech.setLocale(locale)
-                        speech.setVolume(self.cfg["volume"] / 100)
-                        self.speech = speech
-                        break
-                if not self.speech:
-                    speech.deleteLater()
-                    self.chat.card("음성 읽기", "설치된 한국어 음성을 찾지 못했어요.")
-            except ImportError:
-                self.chat.card("음성 읽기", "Qt 음성 모듈을 불러올 수 없어요.")
+                voice.finish()
+            except Exception:
+                pass
+            self.chat.status.setText(self.search_status())
 
     def start_voice(self):
-        if self.voice:
-            try:
-                self.voice.start()
-                self.chat.status.setText("듣고 있어요. 버튼을 놓으면 전송해요.")
-            except Exception as exc:
-                self.chat.card("마이크 오류", str(exc))
+        if not self.voice or "voice" in self.jobs.active:
+            return
+        try:
+            if self.speech:
+                self.speech.stop()
+            self.voice_mode = self.chat.mode.currentData()
+            self.voice.start()
+            self.voice_timeout.start()
+            self.chat.stop.setEnabled(True)
+            self.chat.status.setText("듣고 있어요. 말한 뒤 버튼에서 손을 떼 주세요.")
+        except Exception as exc:
+            self.chat.card("마이크 오류", f"마이크를 켤 수 없어요. Windows 권한과 입력 장치를 확인해 주세요. {exc}")
 
     def end_voice(self):
         voice = self.voice
-        if voice:
+        if not voice or not voice.stream:
+            return
+        self.voice_timeout.stop()
+        try:
+            capture = voice.finish()
+            if capture[0]:
+                self.chat.status.setText("음성을 글자로 바꾸고 있어요…")
+                self.jobs.start("voice", lambda cancel: voice.recognize(capture, cancel))
+            else:
+                self.chat.status.setText(self.search_status())
+                self.chat.card("음성 입력", "녹음된 소리가 없어요. 마이크 연결을 확인해 주세요.")
+                self.chat.stop.setEnabled(any(key in self.jobs.active for key in ("index", "command", "chatgpt")))
+        except Exception as exc:
+            self.chat.status.setText(self.search_status())
+            self.chat.card("마이크 오류", str(exc))
+
+    def voice_settings(self, parent):
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("모루 음성 설정")
+        dialog.resize(445, 310)
+        form = QFormLayout(dialog)
+        status = label("", "status")
+        form.addRow(status)
+        devices = QComboBox(objectName="voiceDevice")
+
+        def load_devices():
+            chosen = devices.currentData() if devices.count() else self.cfg["voice_device"]
+            devices.clear()
+            devices.addItem("Windows 기본 마이크", "")
             try:
-                frames = voice.finish()
-                if frames:
-                    self.chat.status.setText("음성을 글자로 바꾸고 있어요…")
-                    self.chat.stop.setEnabled(True)
-                    self.jobs.start("voice", lambda cancel: voice.recognize(frames, cancel))
-            except Exception as exc:
-                self.chat.card("마이크 오류", str(exc))
+                for _, device in microphones():
+                    devices.addItem(device, device)
+            except (OSError, ImportError, RuntimeError):
+                pass
+            if chosen and devices.findData(chosen) == -1:
+                devices.addItem(f"{chosen} · 연결 안 됨", chosen)
+            devices.setCurrentIndex(max(0, devices.findData(chosen or "")))
+
+        load_devices()
+        row = QHBoxLayout()
+        row.addWidget(devices, 1)
+        row.addWidget(button("새로 고침", load_devices))
+        form.addRow("마이크", row)
+        enabled = QCheckBox("대화창에서 눌러 말하기 사용")
+        enabled.setChecked(self.cfg["voice_enabled"])
+        autosend = QCheckBox("인식한 문장을 바로 보내기")
+        autosend.setChecked(self.cfg["voice_autosend"])
+        autosend.setToolTip("끄면 인식한 문장을 확인하고 고칠 수 있어요.")
+        form.addRow(enabled)
+        form.addRow(autosend)
+        form.addRow(label("녹음은 PC에서 글자로 바뀌어요. ChatGPT 대화 모드에서는 보낸 문장만 ChatGPT로 전송돼요.", "sub"))
+
+        def update_status():
+            if "voice-pack" in self.jobs.active:
+                status.setText("한국어 음성 팩을 다운로드하는 중이에요…")
+                install.setEnabled(False)
+                return
+            installed = model_ready(self.voice_model())
+            status.setText(self.voice_problem or ("한국어 음성 팩 설치됨" if installed else "마이크를 쓰려면 한국어 음성 팩 약 83 MB를 한 번 설치해 주세요."))
+            install.setEnabled(not installed)
+
+        def start_install():
+            install.setEnabled(False)
+            status.setText("한국어 음성 팩을 다운로드하는 중이에요…")
+            target = self.home / "speech" / MODEL_NAME
+            self.jobs.start("voice-pack", lambda cancel, progress: install_korean_pack(target, cancel, progress),
+                            with_progress=True)
+
+        def update_progress(kind, value):
+            if kind == "progress":
+                status.setText(f"한국어 음성 팩 다운로드 · {value}%")
+            else:
+                update_status()
+                if value and not isinstance(value, Cancelled):
+                    status.setText(f"음성 팩 설치를 완료하지 못했어요. {value}")
+
+        install = button("한국어 음성 팩 설치", start_install, "installSpeechPack")
+        form.addRow(install, button("Windows 마이크 권한", lambda: QDesktopServices.openUrl(QUrl("ms-settings:privacy-microphone"))))
+        form.addRow(button("저장", dialog.accept, "saveVoice"), button("닫기", dialog.reject))
+        self.voice_settings_refresh = update_progress
+        update_status()
+        if dialog.exec() == QDialog.Accepted:
+            self.cfg.update(voice_enabled=enabled.isChecked(), voice_autosend=autosend.isChecked(),
+                            voice_device=devices.currentData() or "")
+            self.save()
+            self.configure_voice()
+        self.voice_settings_refresh = None
+
 
     @staticmethod
     def cursor_pair():
@@ -969,7 +1139,30 @@ class Controller(QObject):
         volume = QSpinBox(minimum=0, maximum=100, value=self.cfg["volume"], suffix="%")
         volume.setEnabled(checks["speak"].isChecked())
         checks["speak"].toggled.connect(volume.setEnabled)
+        rate = QSpinBox(minimum=-50, maximum=50, value=self.cfg["speak_rate"], suffix="%")
+        rate.setEnabled(checks["speak"].isChecked())
+        checks["speak"].toggled.connect(rate.setEnabled)
         conversation_form.addRow("읽기 볼륨", volume)
+        conversation_form.addRow("읽기 속도 조정", rate)
+
+        def preview_speech():
+            if self.speech:
+                self.speech.stop()
+            speech = self.make_speech(dialog, volume.value(), rate.value())
+            if speech:
+                old = getattr(dialog, "speech_preview", None)
+                if old:
+                    old.stop()
+                    old.deleteLater()
+                dialog.speech_preview = speech
+                speech.say("안녕, 모루다냥")
+            else:
+                voice_status.setText("설치된 한국어 읽기 음성이 없어요.")
+
+        voice_status = label("", "sub")
+        conversation_form.addRow(button("마이크 설정", lambda: self.voice_settings(dialog)),
+                                 button("음성 미리 듣기", preview_speech))
+        conversation_form.addRow(voice_status)
         layout.addWidget(conversation)
 
         account = QGroupBox("AI 구독 계정")
@@ -981,7 +1174,7 @@ class Controller(QObject):
             update_account()
 
         def update_account():
-            account_status.setText("ChatGPT 연결됨" if self.subscription.connected() else "ChatGPT 연결 가능")
+            account_status.setText(self.chatgpt_status())
         update_account()
         account_form.addRow(account_status, button("계정 관리", accounts, "chatgptSettings"))
         account_form.addRow(label("계정 연결 없이 파일명으로 내 PC를 검색해요.", "sub"))
@@ -1014,7 +1207,7 @@ class Controller(QObject):
             return
         reindex = self.cfg["examples"] != checks["examples"].isChecked()
         self.cfg.update({key: widget.isChecked() for key, widget in checks.items()})
-        self.cfg.update(size=size.currentData(), volume=volume.value(), shortcuts=shortcuts)
+        self.cfg.update(size=size.currentData(), volume=volume.value(), speak_rate=rate.value(), shortcuts=shortcuts)
         if not self.cfg["remember"]:
             self.cfg["diary"] = ""
         if reindex and not self.cfg["examples"] and self.current and self.current.path.is_relative_to(EXAMPLES):
@@ -1036,7 +1229,7 @@ class Controller(QObject):
         dialog.setWindowTitle("AI 구독 계정")
         dialog.resize(475, 320)
         form = QFormLayout(dialog)
-        form.addRow(label("연결한 뒤 ‘모루야, 오늘 기분 어때?’처럼 보내면 ChatGPT와 대화해요. 파일 검색과 문서 근거 확인은 PC에서 처리해요."))
+        form.addRow(label("로그인과 구독 사용 승인을 마친 뒤 연결 테스트를 눌러 보세요. 대화창 상단에서 ChatGPT 대화를 골라 말할 수 있어요."))
         status = label("", "status")
         accounts, models = QComboBox(), QComboBox()
         form.addRow("계정", accounts)
@@ -1068,7 +1261,8 @@ class Controller(QObject):
         def set_busy(busy):
             for widget in (accounts, models, sign_in):
                 widget.setEnabled(not busy)
-            sign_out.setEnabled(not busy and self.subscription.connected())
+            sign_out.setEnabled(not busy and bool(self.subscription.active))
+            probe.setEnabled(not busy and self.subscription.connected() and models.count() > 0)
 
         def load_models():
             models.clear()
@@ -1078,7 +1272,8 @@ class Controller(QObject):
                 account = self.subscription.active
                 self.jobs.start("chatgpt-models", lambda cancel: self.subscription.models(account, cancel))
             else:
-                status.setText("ChatGPT 계정을 연결할 수 있어요.")
+                status.setText("로그인됨 · 구독 사용 승인 필요. 저장된 계정으로 다시 로그인해 승인해 주세요."
+                               if self.subscription.active else "이 PC에 저장된 ChatGPT 연결이 없어요.")
                 set_busy(False)
 
         def choose_model(index):
@@ -1102,10 +1297,23 @@ class Controller(QObject):
             host, account = self.cfg["chatgpt_host"], accounts.currentData()
             self.jobs.start("chatgpt-account", lambda cancel: self.subscription.connect(host, account, cancel))
 
+        def test_connection():
+            account = self.subscription.active
+            model = models.currentData()
+            if not account or not model:
+                return
+            status.setText("선택한 모델에 확인 문장을 보내는 중이에요…")
+            set_busy(True)
+            turns = [{"role": "user", "content": "한국어로 ‘연결 확인’이라고 답해 줘."}]
+            self.jobs.start("chatgpt-probe", lambda cancel: self.subscription.answer(account, model, turns, cancel))
+
         def finished(channel, value, error):
             set_busy(False)
             if error:
                 status.setText(str(error) if isinstance(error, ChatGPTError) else "ChatGPT 연결 요청을 완료하지 못했어요.")
+            elif channel == "chatgpt-probe":
+                status.setText("선택한 ChatGPT 모델의 실제 답변을 확인했어요.")
+                self.chat.mode.setCurrentIndex(self.chat.mode.findData("chatgpt"))
             elif channel == "chatgpt-account":
                 load_accounts()
                 load_models()
@@ -1119,16 +1327,20 @@ class Controller(QObject):
                 models.setCurrentIndex(max(0, models.findData(saved)))
                 models.blockSignals(False)
                 choose_model(models.currentIndex())
-                status.setText("ChatGPT 계정이 연결됐어요.")
+                set_busy(False)
+                status.setText("로그인과 모델 목록을 확인했어요. 연결 테스트로 실제 답변을 확인할 수 있어요.")
 
         sign_in = button("ChatGPT로 계속하기", begin, "chatgptConnect")
         sign_out = button("연결 해제", lambda: begin(True))
+        probe = button("연결 테스트", test_connection, "chatgptProbe")
+        form.addRow(probe)
         form.addRow(sign_in, sign_out)
         models.currentIndexChanged.connect(choose_model)
         self.chatgpt_settings_refresh = finished
         load_accounts()
-        if "chatgpt-account" in self.jobs.active:
-            status.setText("브라우저에서 ChatGPT 계정 연결을 마쳐 주세요.")
+        if "chatgpt-account" in self.jobs.active or "chatgpt-probe" in self.jobs.active:
+            status.setText("선택한 모델의 답변을 확인하고 있어요…" if "chatgpt-probe" in self.jobs.active
+                           else "브라우저에서 ChatGPT 계정 연결을 마쳐 주세요.")
             set_busy(True)
         else:
             load_models()
@@ -1220,18 +1432,6 @@ class Controller(QObject):
             self.cfg["diary"] = value
             if self.cfg["remember"]:
                 self.save()
-
-    def pose(self):
-        path, _ = QFileDialog.getSaveFileName(self.chat, "현재 포즈 저장", "모루.png", "PNG (*.png)")
-        if path:
-            image = QImage(self.pet.size(), QImage.Format_ARGB32)
-            image.fill(QColor(0, 0, 0, 0))
-            painter = QPainter(image)
-            self.pet.draw(painter)
-            painter.end()
-            if not image.save(path, "PNG"):
-                self.chat.card("PNG 저장 실패", path)
-
 
 def main():
     app = QApplication(sys.argv)

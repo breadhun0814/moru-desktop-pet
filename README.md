@@ -14,13 +14,19 @@
 
 **설정 → AI 구독 계정 → 계정 관리 → ChatGPT로 계속하기**에서 브라우저에 열리는 공식 로그인과 구독 사용 승인을 진행하세요. 연결 후 계정에서 지원하는 모델을 선택할 수 있어요.
 
-대화창에서 **모루야, 오늘 기분 어때?**라고 입력하고 기존 보내기 버튼을 누르면 모루가 냥체로 답해요. ChatGPT로 보내는 내용은 이 방식으로 호출한 말과 최근 ChatGPT 대화예요. 파일명 검색, 파일 열기와 복사, 선택한 문서의 원문 확인은 PC에서 처리해요. [ChatGPT 구독 연동 문서](https://developers.openai.com/siwc/token-sharing-open-source)
+계정 관리의 **연결 테스트**에서 선택한 모델이 실제로 답하는지 확인하세요. 대화창 상단에서 **ChatGPT 대화**를 선택한 뒤 말이나 글을 보내면 모루가 냥체로 답해요. **내 PC** 모드에서는 파일 검색과 모루 행동을 처리해요. ChatGPT에는 보낸 대화 문장만 전달돼요. [ChatGPT 구독 연동 문서](https://developers.openai.com/siwc/token-sharing-open-source)
 
 Gemini 구독 연동은 Google이 지정한 참여 앱에서 이용할 수 있어요. Claude의 소비자 구독 로그인은 Anthropic 공식 앱에서 제공돼요. 모루 설정에서 각 공식 경로를 열 수 있어요. [Google AI Ultra 참여 앱](https://aistudio.google.com/docs/google-ai-plan-in-other-apps) · [Claude 인증 정책](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)
 
 ## 집중 타이머
 
 모루를 우클릭해 **집중 타이머**를 열고 시·분·초를 설정하세요. 남은 시간은 대화창과 우클릭 메뉴에서 확인할 수 있어요. 집중 중에는 자동 산책과 음성 읽기를 쉬고, 시간이 끝나면 모루가 알려줘요.
+
+## 말로 대화하기
+
+대화창의 **음성 설정**에서 한국어 음성 팩(약 83 MB)을 한 번 설치하세요. 사용할 마이크를 고르고 저장한 뒤 **마이크** 버튼을 누른 채 말하면 인식된 문장이 입력란에 나타나요. **인식한 문장을 바로 보내기**를 켜면 버튼을 놓았을 때 전송돼요. 음성 인식은 Windows PC에서 처리해요. [Vosk 한국어 음성 팩](https://alphacephei.com/vosk/models)
+
+**설정 → 대화와 소리**에서 Windows 한국어 음성으로 답변을 읽도록 켜고 볼륨과 읽기 속도를 조절할 수 있어요.
 
 ## Windows에서 개발 실행
 
