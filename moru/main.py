@@ -34,6 +34,8 @@ from .voice import (
 PROJECT = Path(__file__).resolve().parent.parent
 EXAMPLES = (PROJECT / "examples").resolve()
 ROAM_IDLE_MS = 30_000
+CHAT_WIDTH = 500
+CHAT_HEIGHT = 535
 SPEECH_STYLES = {
     "cute": ("귀엽게", 0.26),
     "plain": ("기본", 0.0),
@@ -195,16 +197,13 @@ class Chat(QDialog):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("모루 · 대화하기")
         self.setObjectName("moruChat")
-        self.resize(432, 455)
+        self.resize(CHAT_WIDTH, CHAT_HEIGHT)
         self.setMinimumSize(300, 330)
         self.tail_y = 390
         layout = QVBoxLayout(self)
         layout.setContentsMargins(30, 14, 16, 14)
         header = QHBoxLayout()
-        name = QVBoxLayout()
-        name.addWidget(label("모루", "title"))
-        name.addWidget(label("파일 찾기와 문서 질문", "sub"))
-        header.addLayout(name, 1)
+        header.addWidget(label("모루", "title"), 1)
         header.addWidget(button("설정", controller.settings))
         close = button("×", self.close)
         close.setAccessibleName("대화 닫기")
@@ -234,15 +233,7 @@ class Chat(QDialog):
         scroll_bar.actionTriggered.connect(self.release_card_scroll)
         scroll_bar.sliderPressed.connect(self.release_card_scroll)
         layout.addWidget(self.scroll, 1)
-        examples = QPushButton("예시 명령")
-        examples.setAutoDefault(False)
-        hints = QMenu(examples)
-        for hint in ("발표 자료 가져와", "파일 경로 알려줘", "이 자료에서 핵심 내용을 알려줘"):
-            action = hints.addAction(hint)
-            action.triggered.connect(lambda checked=False, hint=hint: self.fill(hint))
-        examples.setMenu(hints)
         actions = QHBoxLayout()
-        actions.addWidget(examples)
         self.mode = QComboBox(objectName="chatMode")
         self.mode.addItem("내 PC", "local")
         self.mode.addItem("ChatGPT 대화", "chatgpt")
@@ -250,7 +241,7 @@ class Chat(QDialog):
         self.mode.currentIndexChanged.connect(controller.refresh_chatgpt_hint)
         actions.addWidget(self.mode)
         self.chatgpt_hint = label("", "sub")
-        actions.addWidget(self.chatgpt_hint)
+        actions.addWidget(self.chatgpt_hint, 1)
         layout.addLayout(actions)
         self.input = Composer()
         self.input.send_requested.connect(self.send)
@@ -288,11 +279,6 @@ class Chat(QDialog):
         tail.quadTo(11, self.tail_y + 10, 17, self.tail_y + 9)
         painter.drawPath(tail)
         painter.fillRect(15, self.tail_y - 9, 4, 18, fill)
-
-    def fill(self, text):
-        self.mode.setCurrentIndex(0)
-        self.input.setPlainText(text)
-        self.input.setFocus()
 
     def send(self):
         text = self.input.toPlainText()
@@ -522,8 +508,8 @@ class Controller(QObject):
         pet = self.pet.geometry()
         screen = self.app.screenAt(pet.center()) or self.app.primaryScreen()
         area = screen.availableGeometry().adjusted(8, 8, -8, -8)
-        width = min(432, max(self.chat.minimumWidth(), area.width() - pet.width() - 4))
-        height = min(455, max(self.chat.minimumHeight(), area.height()))
+        width = min(CHAT_WIDTH, area.width(), max(self.chat.minimumWidth(), area.width() - pet.width() - 4))
+        height = min(CHAT_HEIGHT, area.height())
         rightmost = area.right() - width + 1
         x = min(pet.right() + 5, rightmost)
         if x <= pet.right() and x - pet.width() - 4 >= area.left():
