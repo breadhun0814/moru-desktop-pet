@@ -30,12 +30,12 @@ Gemini 구독 연동은 Google이 지정한 참여 앱에서 이용할 수 있�
 
 마이크와 음성 팩을 준비한 뒤 **설정 → 대화와 소리 → 말하기 방식**에서 고르세요.
 
-- **눌러서 말하기**에서는 대화창 왼쪽 아래 **마이크**를 누른 채 말하고, 다 말하면 버튼을 놓으세요.
-- **계속 말하기**에서는 **듣기 시작**을 한 번 누르세요. 잠시 말을 멈추면 한 문장으로 인식해요. 모루가 요청을 처리하거나 답변을 읽는 동안에는 듣기를 잠시 멈춰요. **듣기 중지**를 누르거나 대화창을 닫으면 종료돼요.
+- **눌러서 말하기**에서는 대화창 왼쪽 아래 **마이크**나 `P` 키를 누른 채 말하고, 다 말하면 놓으세요. 다른 앱을 쓰는 중에는 `Ctrl+Alt+P`를 누른 채 말할 수 있어요.
+- **계속 말하기**에서는 **듣기 시작**을 한 번 누르세요. 대화창을 닫고 “모루야, 점프해줘”처럼 말하면 모루가 행동해요. 모루가 답변을 읽는 동안에는 듣기를 잠시 멈춰요. 대화창의 **듣기 중지**, 캐릭터나 트레이 아이콘의 우클릭 메뉴, 또는 **모루 숨기기**로 듣기를 끌 수 있어요.
 
-인식된 문장은 입력란에서 확인하고 고칠 수 있어요. **마이크 설정 → 인식한 문장을 바로 보내기**를 켜면 인식이 끝날 때 자동으로 보내요. 녹음은 Windows PC에서 글자로 변환돼요.
+대화창에서 인식된 문장은 입력란에서 확인하고 고칠 수 있어요. **마이크 설정 → 인식한 문장을 바로 보내기**를 켜면 대화창에서 인식이 끝날 때 자동으로 보내요. 녹음은 Windows PC에서 글자로 변환돼요.
 
-**설정 → 대화와 소리**에서 Windows 한국어 음성으로 답변을 읽도록 켤 수 있어요. 기본 목소리는 **귀엽게**이며, **기본** 또는 **차분하게**로 바꿀 수 있어요. **음성 미리 듣기**로 골라 보고 볼륨과 읽기 속도를 조절하세요. 이 기능은 Windows에 설치된 한국어 읽기 음성을 사용해요. [Windows 한국어 음성 설치 안내](https://support.microsoft.com/en-gb/accessibility/windows/narrator/appendix-a-supported-languages-and-voices)
+**설정 → 대화와 소리 → 모루 답변을 소리 내어 읽기**를 켜세요. 공식 Windows 배포본의 **자연스러운 한국어** 목소리는 다운로드 파일에 포함되며 PC에서 직접 음성을 만들어요. **음성 미리 듣기**로 확인하고 볼륨과 읽기 속도를 조절할 수 있어요. Windows 기본 음성도 선택할 수 있어요. [Supertonic 음성 모델과 라이선스](https://huggingface.co/Supertone/supertonic-3)
 
 ## Windows에서 개발 실행
 
@@ -43,5 +43,5 @@ Windows 10·11 x64에서는 GitHub Releases의 **Moru-Windows-x64.exe**를 다�
 
 소스에서 실행하려면 Python 3.12가 설치된 환경에서 Setup-Moru.ps1을 실행한 뒤 Start-Moru.cmd를 실행하세요. 음성 인식은 Vosk 한국어 모델이 설정된 환경에서 사용할 수 있어요.
 
-배포 파일을 다시 빌드하려면 Windows x64의 Python 3.12 환경에 `packaging/requirements.txt`를 설치한 뒤 `./Build-Moru.ps1 -PythonExe .venv/Scripts/python.exe`를 실행하세요. 실행 파일과 포터블 폴더가 `.build/dist`에 생겨요.
+배포 파일을 다시 빌드하려면 Windows x64의 Python 3.12 환경에 `packaging/requirements.txt`를 설치한 뒤 `./Build-Moru.ps1 -PythonExe .venv/Scripts/python.exe`를 실행하세요. 공식 배포본과 같이 목소리를 포함하려면 `-NaturalVoiceModel`에 모델의 `onnx`, `voice_styles`, `LICENSE`가 들어 있는 폴더를 지정하세요. 실행 파일과 포터블 폴더가 `.build/dist`에 생겨요.
 

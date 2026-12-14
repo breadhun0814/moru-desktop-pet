@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata
@@ -11,16 +12,20 @@ data = [
 ]
 for package in ("langgraph", "langgraph-checkpoint", "langgraph-prebuilt", "langchain-core", "langsmith"):
     data += copy_metadata(package)
+data += copy_metadata("supertonic", recursive=True)
+model_dir = os.environ.get("MORU_BUNDLE_NATURAL_VOICE")
+if model_dir:
+    data.append((model_dir, "moru/assets/voice/supertonic-3-ko"))
 
 analysis = Analysis(
     [str(packaging / "moru_entry.py")],
     pathex=[str(project)],
-    binaries=collect_dynamic_libs("vosk") + collect_dynamic_libs("_sounddevice_data"),
+    binaries=collect_dynamic_libs("vosk") + collect_dynamic_libs("_sounddevice_data") + collect_dynamic_libs("onnxruntime"),
     datas=data,
     hiddenimports=["jwt.algorithms", "certifi"],
     excludes=[
-        "torch", "chromadb", "sentence_transformers", "transformers", "onnxruntime",
-        "numpy", "scipy", "sklearn", "matplotlib", "IPython",
+        "torch", "chromadb", "sentence_transformers", "transformers",
+        "scipy", "sklearn", "matplotlib", "IPython",
     ],
 )
 archive = PYZ(analysis.pure)
