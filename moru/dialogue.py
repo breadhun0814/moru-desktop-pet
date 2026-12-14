@@ -27,10 +27,11 @@ ALIASES = {
     "춤춰": 26, "춤추": 26, "인사해": 30, "돌려주": 35, "돌려놔": 35, "걷자": 1,
     "걸어": 1, "달려": 2, "앉아": 4, "자자": 5, "간식": 9, "힘들": 38, "위로": 38,
     "놀자": 21, "책 읽어": 39, "하이파이브": 17, "수고": 38, "꼬리잡기": 25, "꼬리 잡기": 25,
+    "하이 파이브": 17, "꼬리 잡아": 25, "손을 흔들": 16, "하트 보내": 38, "얼굴을 닦아": 8,
 }
 REFERENCE = re.compile(r"(그|이|저)\s*(?:파일|자료|문서|발표\s*자료)|방금\s*(?:고른|선택한|가져온)")
 QUESTION = re.compile(r"어떻게|무엇|뭐야|뭔가|몇\s*명|요약|핵심\s*내용|내용.*알려|설명해|질문|어떤|무슨|왜")
-FILE_VERB = re.compile(r"가져\s*(?:와|다\s*줘|오|다오)|복사(?:해(?:줘)?|해\s*줘|하기)|찾아\s*(?:줘|봐|주세요)|찾기$|검색(?:해(?:줘)?|해\s*줘|하기|$)")
+FILE_VERB = re.compile(r"가져\s*(?:와|다\s*(?:줘|주세요|줄래)|오|다오)|복사\s*(?:해(?:\s*(?:줘|주세요|줄래))?|하기)|찾아\s*(?:줘|봐|주세요|줄래)|찾기$|검색\s*(?:해(?:\s*(?:줘|주세요|줄래))?|하기|$)")
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ def cat_speech(message):
 
 
 def parse(text, shortcuts=None):
-    text = text.strip(" \t?!")
+    text = text.strip(" \t?!。？！").rstrip(".").rstrip()
     if shortcuts and text in shortcuts and shortcuts[text] != text:
         return parse(shortcuts[text])
     filename = text.strip('"“”')
@@ -79,7 +80,7 @@ def parse(text, shortcuts=None):
         kind, tail = "folder", r"(?:있는\s*)?(?:폴더|곳)\s*(?:열|보여).*"
     elif re.search(r"(?:경로|주소)\s*(?:를\s*)?(?:알려|보여|복사)|^(?:경로|주소)$", text):
         kind, tail = "path", r"(?:(?:파일|자료)\s*)?(?:경로|주소).*"
-    elif QUESTION.search(text) and not FILE_VERB.search(text) and (refer or not text.startswith("모루야")):
+    elif (QUESTION.search(text) or (refer and re.search(r"결론|요점|정리해", text))) and not FILE_VERB.search(text) and (refer or not text.startswith("모루야")):
         return Command("question", text, refer)
     elif match := FILE_VERB.search(text):
         kind, tail = ("find" if re.search(r"찾|검색", match[0]) else "copy"), FILE_VERB.pattern + ".*"
@@ -99,13 +100,14 @@ def parse(text, shortcuts=None):
             return Command("action", text, actions=actions)
         if text in {"안녕", "안녕하세요", "모루야", "안녕 모루"}:
             return Command("greet", text)
-        return Command("chat", text[3:].strip(" ,")) if text.startswith(("모루야 ", "모루야,")) else Command("find", text)
+        return Command("chat", text[3:].strip(" ,.。")) if text.startswith(("모루야 ", "모루야,", "모루야.", "모루야。")) else Command("find", text)
     query = re.sub(tail, "", text).strip().strip("“”\"")
-    query = re.sub(r"^모루야[\s,]+", "", query)
+    query = re.sub(r"^모루야[\s,.。]+", "", query)
     query = re.sub(r"(?<=\s)(?:좀|부탁해)$", "", query).strip()
     query = re.sub(
         r"(\.[a-zA-Z0-9]{1,12})(?:을|를)$", r"\1", query
     )
+    query = re.sub(r"(자료|보고서|문서|파일|계획서|사진|영상)(?:을|를)$", r"\1", query)
     query = re.sub(r"^(?:내\s*)?(?:파일|문서|자료)\s+([^\s])", r"\1", query)
     return Command(kind, "" if refer or query in {"파일", "자료", "문서"} else query, refer)
 

@@ -11,6 +11,13 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 class MoruRegression(unittest.TestCase):
+    def test_spoken_command_variations(self):
+        self.assertEqual(parse("모루야. 발표 자료 찾아줘.").query, "발표 자료")
+        self.assertEqual(parse("주간 보고서를 찾아줄래?").query, "주간 보고서")
+        self.assertEqual(parse("모루야 손을 흔들어 줘.").actions, (16,))
+        self.assertEqual(parse("그 문서에서 결론 세 가지를 알려 줄래?").kind, "question")
+        self.assertEqual(parse("가을 찾아줘.").query, "가을")
+
     def setUp(self):
         self.cancel = Event()
         self.temp = tempfile.TemporaryDirectory()

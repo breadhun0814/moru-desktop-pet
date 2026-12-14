@@ -26,7 +26,10 @@ from .chatgpt import ChatGPTError, Subscription
 from .dialogue import ACTIONS, Command, Result, build_graph, cat_speech, invoke, parse, pet_reply
 from .library import Cancelled, check, local_drives, personal_folders, scan, system_search_exclusions
 from .pet import IconGhost, Pet, desktop_icon_at
-from .voice import MODEL_NAME, Voice, install_korean_pack, microphones, model_ready
+from .voice import (
+    MODEL_NAME, WHISPER_PACK_NAME, Voice, install_korean_pack, install_whisper_pack,
+    microphones, model_ready, whisper_ready,
+)
 
 PROJECT = Path(__file__).resolve().parent.parent
 EXAMPLES = (PROJECT / "examples").resolve()
@@ -427,7 +430,8 @@ class Controller(QObject):
 
     def load(self):
         defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True,
-                        voice_enabled=True, voice_device="", voice_autosend=False, speak_rate=0, speak_style="cute",
+                        voice_enabled=True, voice_device="", voice_autosend=False,
+                        voice_engine="whisper", voice_language="ko", speak_rate=0, speak_style="cute",
                         focus_seconds=1500,
                         chatgpt_host="", chatgpt_models={},
                         speak=False, date="", snacks=0, plays=0, mood=70, fullness=70, hat=False, reward_day="",
@@ -774,7 +778,7 @@ class Controller(QObject):
             return
         if channel == "voice-pack":
             if error is None:
-                self.cfg["voice_enabled"] = True
+                self.cfg.update(voice_enabled=True, voice_engine=value)
                 self.save()
                 self.configure_voice()
             elif self.voice_settings_refresh is None and not isinstance(error, Cancelled):
@@ -950,6 +954,12 @@ class Controller(QObject):
         legacy = Path(self.cfg["vosk"]) if self.cfg["vosk"] else None
         return legacy if legacy and model_ready(legacy) and not model_ready(managed) else managed
 
+    def whisper_model(self):
+        return self.voice_model().parent / WHISPER_PACK_NAME
+
+    def voice_pack_ready(self, engine):
+        return whisper_ready(self.whisper_model()) if engine == "whisper" else model_ready(self.voice_model())
+
     def make_speech(self, parent, volume, rate, style):
         try:
             from PySide6.QtTextToSpeech import QTextToSpeech
@@ -974,12 +984,18 @@ class Controller(QObject):
         self.abort_recording()
         self.voice = None
         self.voice_problem = ""
-        model = self.voice_model()
-        if self.cfg["voice_enabled"] and model_ready(model):
-            try:
-                self.voice = Voice(model, self.cfg["voice_device"])
-            except (ImportError, OSError, ValueError) as exc:
-                self.voice_problem = str(exc)
+        if self.cfg["voice_enabled"]:
+            chosen = self.cfg["voice_engine"]
+            fallback = "vosk" if chosen == "whisper" else "whisper"
+            for engine in (chosen, fallback):
+                if not self.voice_pack_ready(engine):
+                    continue
+                model = self.whisper_model() if engine == "whisper" else self.voice_model()
+                try:
+                    self.voice = Voice(model, self.cfg["voice_device"], engine=engine, language=self.cfg["voice_language"])
+                    break
+                except (ImportError, OSError, ValueError) as exc:
+                    self.voice_problem = str(exc)
         self.chat.mic.setText("마이크" if self.voice else "음성 설정")
         self.chat.mic.setToolTip("누르는 동안만 녹음해요. 최대 30초예요." if self.voice else "마이크와 한국어 음성 팩 설정")
         self.chat.mic.setAccessibleName("누르고 말하기" if self.voice else "음성 설정")
@@ -1072,38 +1088,69 @@ class Controller(QObject):
         form.addRow(autosend)
         form.addRow(label("녹음은 PC에서 글자로 바뀌어요. ChatGPT 대화 모드에서는 보낸 문장만 ChatGPT로 전송돼요.", "sub"))
 
+        engine_box = QComboBox(objectName="voiceEngine")
+        engine_box.addItem("가볍게 · Vosk", "vosk")
+        engine_box.addItem("정확하게 · Whisper", "whisper")
+        engine_box.setCurrentIndex(max(0, engine_box.findData(self.cfg["voice_engine"])))
+        languages = QComboBox(objectName="voiceLanguage")
+        for key, name in (("ko", "한국어"), ("auto", "여러 언어 자동 감지"), ("en", "영어")):
+            languages.addItem(name, key)
+        languages.setCurrentIndex(max(0, languages.findData(self.cfg["voice_language"])))
+        form.addRow("인식 방식", engine_box)
+        form.addRow("인식 언어", languages)
+
         def update_status():
-            if "voice-pack" in self.jobs.active:
-                status.setText("한국어 음성 팩을 다운로드하는 중이에요…")
-                install.setEnabled(False)
+            busy = "voice-pack" in self.jobs.active
+            engine = engine_box.currentData()
+            engine_box.setEnabled(not busy)
+            languages.setEnabled(not busy and engine == "whisper")
+            save.setEnabled(not busy)
+            install.setEnabled(busy or not self.voice_pack_ready(engine))
+            install.setText("설치 취소" if busy else "음성 팩 설치")
+            if busy:
+                status.setText("음성 팩을 다운로드하는 중이에요…")
                 return
-            installed = model_ready(self.voice_model())
-            status.setText(self.voice_problem or ("한국어 음성 팩 설치됨" if installed else "마이크를 쓰려면 한국어 음성 팩 약 83 MB를 한 번 설치해 주세요."))
-            install.setEnabled(not installed)
+            if self.voice_pack_ready(engine):
+                status.setText("설치됨 · 녹음은 PC에서 인식해요.")
+            else:
+                size = "약 200 MB" if engine == "whisper" else "약 87 MB"
+                status.setText(f"이 방식의 음성 팩을 한 번 설치해 주세요. 다운로드 {size}.")
 
         def start_install():
-            install.setEnabled(False)
-            status.setText("한국어 음성 팩을 다운로드하는 중이에요…")
-            target = self.home / "speech" / MODEL_NAME
-            self.jobs.start("voice-pack", lambda cancel, progress: install_korean_pack(target, cancel, progress),
-                            with_progress=True)
+            if "voice-pack" in self.jobs.active:
+                self.jobs.cancel("voice-pack")
+                update_status()
+                return
+            engine = engine_box.currentData()
+            target = self.whisper_model() if engine == "whisper" else self.home / "speech" / MODEL_NAME
+            installer = install_whisper_pack if engine == "whisper" else install_korean_pack
+
+            def install_pack(cancel, progress):
+                installer(target, cancel, progress)
+                return engine
+
+            self.jobs.start("voice-pack", install_pack, with_progress=True)
+            update_status()
 
         def update_progress(kind, value):
             if kind == "progress":
-                status.setText(f"한국어 음성 팩 다운로드 · {value}%")
+                status.setText(f"음성 팩 설치 · {value}%")
             else:
                 update_status()
                 if value and not isinstance(value, Cancelled):
                     status.setText(f"음성 팩 설치를 완료하지 못했어요. {value}")
 
-        install = button("한국어 음성 팩 설치", start_install, "installSpeechPack")
+        install = button("음성 팩 설치", start_install, "installSpeechPack")
         form.addRow(install, button("Windows 마이크 권한", lambda: QDesktopServices.openUrl(QUrl("ms-settings:privacy-microphone"))))
-        form.addRow(button("저장", dialog.accept, "saveVoice"), button("닫기", dialog.reject))
+        save = button("저장", dialog.accept, "saveVoice")
+        form.addRow(save, button("닫기", dialog.reject))
+        engine_box.currentIndexChanged.connect(update_status)
         self.voice_settings_refresh = update_progress
         update_status()
         if dialog.exec() == QDialog.Accepted:
             self.cfg.update(voice_enabled=enabled.isChecked(), voice_autosend=autosend.isChecked(),
-                            voice_device=devices.currentData() or "")
+                            voice_device=devices.currentData() or "", voice_engine=engine_box.currentData(),
+                            voice_language=languages.currentData())
             self.save()
             self.configure_voice()
         self.voice_settings_refresh = None
