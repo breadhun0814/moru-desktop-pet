@@ -495,6 +495,7 @@ class Controller(QObject):
         menu = QMenu(self.pet)
         menu.setObjectName("petMenu")
         menu.addAction("대화하기", self.open_chat)
+        menu.addAction("화면 캡처", self.open_screen_capture)
         menu.addAction("설정", self.settings)
         self.voice_action = menu.addAction("음성 설정", self.voice_menu_clicked)
         actions = QMenu("행동", menu)
@@ -518,6 +519,16 @@ class Controller(QObject):
 
     def open_menu(self, point):
         self.menu.popup(point)
+
+    def open_screen_capture(self):
+        self.record_pet_activity()
+        windows = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        desktop_tool = windows / "System32" / "SnippingTool.exe"
+        target = str(desktop_tool) if desktop_tool.is_file() else r"shell:AppsFolder\Microsoft.ScreenSketch_8wekyb3d8bbwe!App"
+        try:
+            os.startfile(target)
+        except OSError:
+            self.tray.showMessage("모루 · 화면 캡처", "캡처 도구를 열 수 없어요. Windows에서 Win+Shift+S를 눌러 보세요.")
 
     def open_chat(self):
         self.record_pet_activity()
