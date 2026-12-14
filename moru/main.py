@@ -42,6 +42,7 @@ SPEECH_STYLES = {
     "calm": ("차분하게", -0.12),
 }
 SPEECH_SAMPLE = "안녕, 나는 모루다냥. 오늘도 네 옆에 있을게냥."
+VOICE_CAPTURE_MODES = {"push": "눌러서 말하기", "continuous": "계속 말하기"}
 STYLE = """
 QDialog { background: #f7f6fb; color: #29253a; }
 QDialog#moruChat { background: transparent; }
@@ -239,6 +240,7 @@ class Chat(QDialog):
         self.mode.addItem("ChatGPT 대화", "chatgpt")
         self.mode.setAccessibleName("대화 모드")
         self.mode.currentIndexChanged.connect(controller.refresh_chatgpt_hint)
+        self.mode.currentIndexChanged.connect(controller.stop_voice_session)
         actions.addWidget(self.mode)
         self.chatgpt_hint = label("", "sub")
         actions.addWidget(self.chatgpt_hint, 1)
@@ -247,23 +249,26 @@ class Chat(QDialog):
         self.input.send_requested.connect(self.send)
         layout.addWidget(self.input)
         compose = QHBoxLayout()
-        compose.addWidget(label("Shift+Enter 줄바꿈", "sub"), 1)
         self.mic = QPushButton("마이크")
         self.mic.setObjectName("voiceMic")
         self.mic.setAutoDefault(False)
         self.mic.setAccessibleName("마이크를 누른 채 말하기")
         self.mic.setToolTip("누른 채 말하고 놓으면 전송")
-        self.mic.pressed.connect(controller.start_voice)
-        self.mic.released.connect(controller.end_voice)
-        self.mic.clicked.connect(controller.open_voice_settings_if_needed)
-        self.mic.hide()
+        self.mic.pressed.connect(controller.mic_pressed)
+        self.mic.released.connect(controller.mic_released)
+        self.mic.clicked.connect(controller.mic_clicked)
         compose.addWidget(self.mic)
+        compose.addWidget(label("Shift+Enter 줄바꿈", "sub"), 1)
         compose.addWidget(button("보내기", self.send, "send"))
         self.stop = button("취소", controller.cancel)
         self.stop.setEnabled(False)
         compose.addWidget(self.stop)
         layout.addLayout(compose)
         self.card("모루", "찾고 싶은 파일 이름을 말해 달라냥")
+
+    def hideEvent(self, event):
+        self.controller.stop_voice_session()
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -352,6 +357,8 @@ class Controller(QObject):
         self.voice_problem = ""
         self.voice_mode = "local"
         self.voice_timeout = QTimer(self, interval=30_000, singleShot=True, timeout=self.end_voice)
+        self.voice_loop = QTimer(self, interval=70, timeout=self.poll_voice_loop)
+        self.voice_resume_after = 0.0
         self.docs = {}
         self.current = None
         self.pending = None
@@ -378,7 +385,6 @@ class Controller(QObject):
         self.pet.walk_finished.connect(self.choose_roaming_action)
         self.pet.auto_motion_finished.connect(self.resume_roaming)
         self.chat.finished.connect(self.record_pet_activity)
-        self.chat.finished.connect(self.abort_recording)
         self.voice = None
         self.speech = None
         self.focus_until = None
@@ -412,11 +418,12 @@ class Controller(QObject):
         self.pet.show()
         self.configure_voice()
         self.reindex()
+        self.app.aboutToQuit.connect(self.stop_voice_session)
         self.app.aboutToQuit.connect(self.jobs.close)
 
     def load(self):
         defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True,
-                        voice_enabled=True, voice_device="", voice_autosend=False,
+                        voice_enabled=True, voice_device="", voice_autosend=False, voice_capture="push",
                         voice_engine="whisper", voice_language="ko", speak_rate=0, speak_style="cute",
                         focus_seconds=1500,
                         chatgpt_host="", chatgpt_models={},
@@ -432,6 +439,8 @@ class Controller(QObject):
         except (OSError, ValueError, AttributeError):
             pass
         defaults["size"] = min(6, max(3, defaults["size"]))
+        if defaults["voice_capture"] not in VOICE_CAPTURE_MODES:
+            defaults["voice_capture"] = "push"
         return defaults
 
     def save(self):
@@ -619,12 +628,14 @@ class Controller(QObject):
         self.deferred = None
         self.pet.set_stage("idle")
         self.chatgpt_pending = None
-        self.abort_recording()
+        self.stop_voice_session()
         self.chat.stop.setEnabled(False)
         self.chat.status.setText(f"취소됨 · 활성 색인 {len(self.docs)}개")
         self.chat.card("모루", "요청을 취소했다냥")
 
     def submit(self, text, via_voice=False, mode=None):
+        if self.voice_loop.isActive():
+            self.pause_voice_loop()
         self.chat.card("나 · 음성" if via_voice else "나", text, user=True)
         mode = mode or self.chat.mode.currentData()
         if mode == "chatgpt":
@@ -645,7 +656,7 @@ class Controller(QObject):
                     self.pet.direction = 1
                 elif "왼쪽" in text:
                     self.pet.direction = -1
-            self.chat.stop.setEnabled(any(key in self.jobs.active for key in ("index", "voice", "chatgpt")))
+            self.update_stop_button()
             self.show_result(pet_reply({"command": command})["result"])
             return
         if "index" in self.jobs.active and not (
@@ -738,7 +749,7 @@ class Controller(QObject):
     def on_job(self, channel, serial, value, error):
         if not self.jobs.accept(channel, serial):
             return
-        self.chat.stop.setEnabled(any(key in self.jobs.active for key in ("index", "command", "chatgpt", "voice")))
+        self.update_stop_button()
         if channel == "chatgpt":
             self.chat.status.setText(self.search_status())
             turn, self.chatgpt_pending = self.chatgpt_pending, None
@@ -797,10 +808,13 @@ class Controller(QObject):
                     self.submit(value, via_voice=True, mode=mode)
                 else:
                     self.chat.mode.setCurrentIndex(max(0, self.chat.mode.findData(mode)))
-                    self.chat.input.setPlainText(value)
+                    if self.voice_loop.isActive() and self.chat.input.toPlainText():
+                        self.chat.input.appendPlainText(value)
+                    else:
+                        self.chat.input.setPlainText(value)
                     self.chat.input.setFocus()
                     self.chat.status.setText("인식된 문장을 확인하고 보내기를 눌러 주세요.")
-            else:
+            elif not self.voice_loop.isActive():
                 self.chat.card("음성 입력", "인식된 말이 없어요. 마이크를 누른 채 말하거나 텍스트를 입력해 주세요.")
         elif channel == "icon" and value and not self.pet.ghost:
             row, qt_point, physical = value
@@ -896,6 +910,8 @@ class Controller(QObject):
         if result.actions:
             self.perform(result.actions)
         if self.speech and not self.focus_until:
+            if self.voice_loop.isActive():
+                self.pause_voice_loop()
             self.speech.say(message)
 
     def copy_selected(self, doc):
@@ -967,7 +983,7 @@ class Controller(QObject):
         return None
 
     def configure_voice(self):
-        self.abort_recording()
+        self.stop_voice_session()
         self.voice = None
         self.voice_problem = ""
         if self.cfg["voice_enabled"]:
@@ -982,9 +998,7 @@ class Controller(QObject):
                     break
                 except (ImportError, OSError, ValueError) as exc:
                     self.voice_problem = str(exc)
-        self.chat.mic.setText("마이크" if self.voice else "음성 설정")
-        self.chat.mic.setToolTip("누르는 동안만 녹음해요. 최대 30초예요." if self.voice else "마이크와 한국어 음성 팩 설정")
-        self.chat.mic.setAccessibleName("누르고 말하기" if self.voice else "음성 설정")
+        self.update_mic_button()
         if self.speech:
             self.speech.stop()
             self.speech.deleteLater()
@@ -992,9 +1006,45 @@ class Controller(QObject):
             self.chat, self.cfg["volume"], self.cfg["speak_rate"], self.cfg["speak_style"]
         ) if self.cfg["speak"] else None
 
-    def open_voice_settings_if_needed(self):
+    def update_stop_button(self):
+        self.chat.stop.setEnabled(
+            self.voice_loop.isActive() or self.pending is not None or self.deferred is not None
+            or any(key in self.jobs.active for key in ("index", "command", "chatgpt", "voice"))
+        )
+
+    def update_mic_button(self):
+        if getattr(self, "voice", None) is None:
+            title, tip = "음성 설정", "마이크와 음성 팩 설정"
+        elif self.cfg["voice_capture"] == "continuous":
+            title = "듣기 중지" if self.voice_loop.isActive() else "듣기 시작"
+            tip = "클릭해 계속 말하기를 켜거나 끄세요."
+        else:
+            title, tip = "마이크", "버튼을 누른 채 말하고, 다 말하면 놓으세요. 최대 30초예요."
+        self.chat.mic.setText(title)
+        self.chat.mic.setToolTip(tip)
+        self.chat.mic.setAccessibleName("눌러서 말하기" if title == "마이크" else title)
+
+    def mic_pressed(self):
+        if self.cfg["voice_capture"] != "continuous":
+            self.start_voice()
+
+    def mic_released(self):
+        if self.cfg["voice_capture"] != "continuous":
+            self.end_voice()
+
+    def mic_clicked(self):
         if self.voice is None:
             self.voice_settings(self.chat)
+        elif self.cfg["voice_capture"] == "continuous":
+            if self.voice_loop.isActive():
+                self.stop_voice_session()
+                self.chat.status.setText("계속 말하기를 멈췄어요.")
+                return
+            self.voice_resume_after = 0.0
+            self.voice_loop.start()
+            self.update_mic_button()
+            self.update_stop_button()
+            self.poll_voice_loop()
 
     def abort_recording(self):
         self.voice_timeout.stop()
@@ -1006,21 +1056,60 @@ class Controller(QObject):
                 pass
             self.chat.status.setText(self.search_status())
 
-    def start_voice(self):
-        if not self.voice or "voice" in self.jobs.active:
+    def stop_voice_session(self):
+        listening = self.voice_loop.isActive() or "voice" in self.jobs.active
+        self.voice_loop.stop()
+        self.jobs.cancel("voice")
+        self.abort_recording()
+        self.update_mic_button()
+        self.update_stop_button()
+        if listening:
+            self.chat.status.setText(self.search_status())
+
+    def pause_voice_loop(self):
+        self.abort_recording()
+        self.voice_resume_after = time.monotonic() + 0.3
+
+    def poll_voice_loop(self):
+        if not self.chat.isVisible() or not self.voice:
+            self.stop_voice_session()
+            return
+        busy = self.deferred is not None or any(key in self.jobs.active for key in ("voice", "command", "chatgpt"))
+        speaking = self.speech is not None and self.speech.state().name in {"Speaking", "Synthesizing", "Paused"}
+        if busy or speaking:
+            self.pause_voice_loop()
+            return
+        if time.monotonic() < self.voice_resume_after:
+            return
+        if self.voice.stream:
+            if self.voice.utterance_ready:
+                self.end_voice(continuous=True)
+        else:
+            self.start_voice(continuous=True)
+
+    def start_voice(self, *, continuous=False):
+        if not self.voice or self.voice.stream or "voice" in self.jobs.active:
             return
         try:
-            if self.speech:
+            if self.speech and not continuous:
                 self.speech.stop()
             self.voice_mode = self.chat.mode.currentData()
-            self.voice.start()
-            self.voice_timeout.start()
+            if continuous:
+                self.voice.start(continuous=True)
+                message = ("계속 듣고 있어요. 말이 끝나면 자동으로 보내요." if self.cfg["voice_autosend"]
+                           else "계속 듣고 있어요. 인식한 문장은 입력란에서 확인할 수 있어요.")
+            else:
+                self.voice.start()
+                self.voice_timeout.start()
+                message = "듣고 있어요. 말한 뒤 버튼에서 손을 떼 주세요."
             self.chat.stop.setEnabled(True)
-            self.chat.status.setText("듣고 있어요. 말한 뒤 버튼에서 손을 떼 주세요.")
+            self.chat.status.setText(message)
         except Exception as exc:
+            if continuous:
+                self.stop_voice_session()
             self.chat.card("마이크 오류", f"마이크를 켤 수 없어요. Windows 권한과 입력 장치를 확인해 주세요. {exc}")
 
-    def end_voice(self):
+    def end_voice(self, *, continuous=False):
         voice = self.voice
         if not voice or not voice.stream:
             return
@@ -1030,15 +1119,18 @@ class Controller(QObject):
             if capture[0]:
                 self.chat.status.setText("음성을 글자로 바꾸고 있어요…")
                 self.jobs.start("voice", lambda cancel: voice.recognize(capture, cancel))
-            else:
+            elif not continuous:
                 self.chat.status.setText(self.search_status())
                 self.chat.card("음성 입력", "녹음된 소리가 없어요. 마이크 연결을 확인해 주세요.")
-                self.chat.stop.setEnabled(any(key in self.jobs.active for key in ("index", "command", "chatgpt")))
+                self.update_stop_button()
         except Exception as exc:
+            if continuous:
+                self.stop_voice_session()
             self.chat.status.setText(self.search_status())
             self.chat.card("마이크 오류", str(exc))
 
     def voice_settings(self, parent):
+        self.stop_voice_session()
         dialog = QDialog(parent)
         dialog.setWindowTitle("모루 음성 설정")
         dialog.resize(445, 310)
@@ -1065,7 +1157,7 @@ class Controller(QObject):
         row.addWidget(devices, 1)
         row.addWidget(button("새로 고침", load_devices))
         form.addRow("마이크", row)
-        enabled = QCheckBox("대화창에서 눌러 말하기 사용")
+        enabled = QCheckBox("대화창에서 마이크 사용")
         enabled.setChecked(self.cfg["voice_enabled"])
         autosend = QCheckBox("인식한 문장을 바로 보내기")
         autosend.setChecked(self.cfg["voice_autosend"])
@@ -1223,6 +1315,7 @@ class Controller(QObject):
 
     def settings(self):
         self.record_pet_activity()
+        self.stop_voice_session()
         dialog = QDialog(self.chat)
         dialog.setWindowTitle("모루 설정")
         dialog.resize(456, 415)
@@ -1250,6 +1343,11 @@ class Controller(QObject):
 
         conversation = QGroupBox("대화와 소리")
         conversation_form = QFormLayout(conversation)
+        capture = QComboBox(objectName="voiceCaptureMode")
+        for key, name in VOICE_CAPTURE_MODES.items():
+            capture.addItem(name, key)
+        capture.setCurrentIndex(max(0, capture.findData(self.cfg["voice_capture"])))
+        conversation_form.addRow("말하기 방식", capture)
         add_check(conversation_form, "speak", "모루 답변을 소리 내어 읽기")
         voice_style = QComboBox(objectName="voiceStyle")
         for key, (name, _) in SPEECH_STYLES.items():
@@ -1329,7 +1427,8 @@ class Controller(QObject):
         reindex = self.cfg["examples"] != checks["examples"].isChecked()
         self.cfg.update({key: widget.isChecked() for key, widget in checks.items()})
         self.cfg.update(size=size.currentData(), volume=volume.value(), speak_rate=rate.value(),
-                        speak_style=voice_style.currentData(), shortcuts=shortcuts)
+                        speak_style=voice_style.currentData(), voice_capture=capture.currentData(),
+                        shortcuts=shortcuts)
         if not self.cfg["remember"]:
             self.cfg["diary"] = ""
         if reindex and not self.cfg["examples"] and self.current and self.current.path.is_relative_to(EXAMPLES):
@@ -1347,6 +1446,7 @@ class Controller(QObject):
             self.reindex()
 
     def chatgpt_settings(self, parent):
+        self.stop_voice_session()
         dialog = QDialog(parent)
         dialog.setWindowTitle("AI 구독 계정")
         dialog.resize(475, 320)

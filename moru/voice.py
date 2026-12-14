@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import wave
+from collections import deque
 from pathlib import Path, PurePosixPath
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -205,6 +206,54 @@ def microphone_index(name):
     raise ValueError("선택한 마이크를 찾을 수 없어요. 설정에서 다른 마이크를 선택해 주세요.")
 
 
+class Utterance:
+    """Keep a short lead-in and end a turn after a pause in speech."""
+
+    def __init__(self, rate):
+        from audioop import rms
+
+        self.rms = rms
+        self.rate = rate
+        self.lead_in = deque()
+        self.lead_count = 0
+        self.frames = []
+        self.frame_count = 0
+        self.loud_frames = 0
+        self.quiet_frames = 0
+        self.background = 32.0
+        self.ready = False
+
+    def add(self, block):
+        if not block or self.ready:
+            return
+        count = len(block) // 2
+        level = self.rms(block, 2)
+        loud = level >= max(90, self.background * 2.8)
+        if not self.frames:
+            self.lead_in.append(block)
+            self.lead_count += count
+            lead_limit = self.rate // 3
+            while self.lead_count - len(self.lead_in[0]) // 2 >= lead_limit:
+                self.lead_count -= len(self.lead_in.popleft()) // 2
+            if loud:
+                self.loud_frames += count
+            else:
+                self.loud_frames = 0
+                self.background = self.background * 0.93 + level * 0.07
+            if self.loud_frames >= self.rate * .14:
+                self.frames = list(self.lead_in)
+                self.frame_count = self.lead_count
+                self.lead_in.clear()
+            return
+
+        remaining = self.rate * 30 - self.frame_count
+        kept = min(remaining, count)
+        self.frames.append(block[:kept * 2])
+        self.frame_count += kept
+        self.quiet_frames = 0 if loud else self.quiet_frames + kept
+        self.ready = self.quiet_frames >= self.rate * .85 or self.frame_count >= self.rate * 30
+
+
 class Voice:
     def __init__(self, model, device_name="", *, engine="vosk", language="ko"):
         import sounddevice
@@ -221,8 +270,13 @@ class Voice:
         self.stream = None
         self.frames = []
         self.frame_count = 0
+        self.utterance = None
 
-    def start(self):
+    @property
+    def utterance_ready(self):
+        return self.utterance is not None and self.utterance.ready
+
+    def start(self, *, continuous=False):
         if self.stream:
             return
         index = microphone_index(self.device_name)
@@ -230,8 +284,13 @@ class Voice:
         self.rate = round(options["default_samplerate"])
         self.frames = []
         self.frame_count = 0
+        self.utterance = Utterance(self.rate) if continuous else None
+        utterance = self.utterance
 
         def collect(data, frame_count, _time, _status):
+            if utterance is not None:
+                utterance.add(bytes(data))
+                return
             remaining = self.rate * 30 - self.frame_count
             if remaining > 0:
                 self.frames.append(bytes(data)[:remaining * 2])
@@ -254,7 +313,10 @@ class Voice:
             stream.stop()
         finally:
             stream.close()
+        utterance, self.utterance = self.utterance, None
         frames, self.frames = self.frames, []
+        if utterance is not None:
+            frames = utterance.frames
         return frames, self.rate
 
     def recognize(self, capture, cancel):
