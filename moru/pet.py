@@ -19,6 +19,7 @@ ACTION_FRAMES = {8: 32, 13: 20, 25: 24, 38: 24}
 LANDING_FRAMES = 12
 LANDING_TICKS_PER_FRAME = 2
 LANDING_CONTACT_FRAME = 4
+HAMMOCK_SEAT = 31
 
 class IconGhost(QWidget):
     def __init__(self, icon, name, bounds):
@@ -73,7 +74,11 @@ class Pet(QWidget):
         self.tunnel_motion = ""
         self.tunnel_mouth_x = 0
         self.tunnel_progress = 0.0
+        self.portal_motion = ""
+        self.portal_progress = 0.0
         self.wheel_running = False
+        self.hammock_rest = False
+        self.hammock_angle = 0.0
         self.toy_moving = False
         self.feather_pose = ""
         self.feather_frame = 0
@@ -285,12 +290,12 @@ class Pet(QWidget):
         elif self.action:
             self.update()
 
-    def start_roaming(self):
+    def start_roaming(self, duration=4.5):
         self.roam_phase = "walk"
         self.roam_origin = self.pos()
         self.roam_time = 0.0
         self.roam_distance = 0.0
-        self.roam_duration = 4.5
+        self.roam_duration = duration
         self.roam_clock.start()
         self.update()
 
@@ -425,6 +430,10 @@ class Pet(QWidget):
             painter.restore()
             self.draw_file_play(painter)
             return
+        if self.portal_motion:
+            self.draw_portal_motion(painter)
+            painter.restore()
+            return
         if self.tunnel_motion:
             self.draw_tunnel_motion(painter)
             painter.restore()
@@ -439,6 +448,10 @@ class Pet(QWidget):
             size = 39 if motion == "sleep" else 36
             # Use the existing upright baseline for both poses.
             painter.drawPixmap(QRect((44 - size) // 2, 41 - size, size, size), sprite)
+            painter.restore()
+            return
+        if self.hammock_rest:
+            self.draw_hammock_rest(painter)
             painter.restore()
             return
         if self.wheel_running:
@@ -653,7 +666,6 @@ class Pet(QWidget):
                 return
             painter.setClipRect(QRectF(0, 0, cut, 43) if keep_left else QRectF(cut, 0, 44 - cut, 43))
         progress = self.tunnel_progress
-        sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
         if motion == "sniff":
             cycle = math.sin(progress * math.tau * 2)
             frame = 0 if cycle <= 0 else 1
@@ -663,13 +675,57 @@ class Pet(QWidget):
             painter.translate(0, -round(math.sin(progress * math.pi) * 2))
         else:
             frame = (self.frame + self.subframe // 2) % 16
-        source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
-        painter.drawPixmap(QRect(0, 4, 44, 39), sheet, source)
+        self.draw_walk_frame(painter, frame)
         if motion == "sniff" and cycle > .45:
             color = QColor("#d9c2be")
             tip = 41 if self.direction > 0 else 3
             painter.fillRect(tip, 21, 2, 1, color)
             painter.fillRect(tip - self.direction * 2, 18, 2, 1, color)
+
+    def draw_walk_frame(self, painter, frame):
+        sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
+        source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
+        painter.drawPixmap(QRect(0, 4, 44, 39), sheet, source)
+
+    def show_portal_motion(self, motion, progress=0.0):
+        self.portal_motion = motion
+        self.portal_progress = progress
+        self.update()
+
+    def draw_portal_motion(self, painter):
+        if self.portal_motion == "inside":
+            return
+        if self.portal_motion in ("enter", "exit"):
+            progress = self.portal_progress
+            depth = progress if self.portal_motion == "enter" else 1 - progress
+            shrink = depth * depth * (3 - 2 * depth)
+            size = 1 - .72 * shrink
+            painter.setOpacity(1 - shrink)
+            painter.translate(22, 28 - 5 * shrink)
+            painter.scale(size, size)
+            painter.translate(-22, -28)
+        self.draw_walk_frame(painter, (self.frame + self.subframe // 2) % 16)
+
+    def draw_hammock_rest(self, painter):
+        painter.translate(22, HAMMOCK_SEAT)
+        painter.rotate(self.hammock_angle)
+        painter.translate(-22, -HAMMOCK_SEAT)
+        painter.save()
+        painter.translate(26, 28)
+        painter.rotate(self.hammock_angle * .42)
+        painter.setPen(Qt.NoPen)
+        for points, color in (
+            ([(0, 0), (6, 0), (9, 4), (9, 9), (8, 12), (5, 14), (2, 14), (0, 12),
+              (0, 10), (3, 9), (4, 7), (3, 4), (0, 3)], "#3b2b31"),
+            ([(2, 1), (6, 2), (7, 5), (7, 10), (6, 12), (3, 13), (1, 12),
+              (1, 11), (4, 10), (5, 8), (4, 4)], "#9b8587"),
+        ):
+            painter.setBrush(QColor(color))
+            painter.drawPolygon(QPolygon([QPoint(x, y) for x, y in points]))
+        painter.fillRect(5, 5, 2, 3, QColor("#b9a5a4"))
+        painter.restore()
+        sprite = self.motions["sleep"][(self.frame // 5) % 4]
+        painter.drawPixmap(QRect(4, -2, 36, 36), sprite)
 
     def draw_tower_wake(self, painter):
         progress = self.tower_wake_progress

@@ -16,6 +16,9 @@ data += copy_metadata("supertonic", recursive=True)
 model_dir = os.environ.get("MORU_BUNDLE_NATURAL_VOICE")
 if model_dir:
     data.append((model_dir, "moru/assets/voice/supertonic-3-ko"))
+filename_model = project / ".models" / "filename-e5"
+if all((filename_model / filename).is_file() for filename in ("model.onnx", "tokenizer.json")):
+    data.append((str(filename_model), "moru/assets/search/filename-e5"))
 
 analysis = Analysis(
     [str(packaging / "moru_entry.py")],

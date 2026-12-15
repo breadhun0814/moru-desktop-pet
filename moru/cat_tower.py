@@ -1,7 +1,7 @@
-from math import cos, sin, tau
+from math import cos, exp, hypot, sin, tau
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygon
+from PySide6.QtCore import QElapsedTimer, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygon, QTransform
 from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
 
@@ -267,6 +267,145 @@ class CatWheel(CatFurniture):
             painter.fillRect(x, y, 1, 1, QColor("#866b57"))
         painter.end()
         return art
+
+
+class CatHammock(CatFurniture):
+    TITLE = "모루 흔들 해먹"
+    WIDTH, HEIGHT = 82, 52
+    SEAT_Y = 29
+    MAX_ANGLE = 15
+    FREQUENCY = tau / 1.25
+    DAMPING = 1.05
+    CLOTH = QRectF(14, 16, 54, 26)
+    swayed = Signal(float)
+
+    def __init__(self, scale, top):
+        super().__init__(scale, top)
+        self.angle = 0.0
+        self.pull_origin = None
+        self.release_angle = 0.0
+        self.release_velocity = 0.0
+        self.clock = QElapsedTimer()
+        self.swing = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.advance_swing)
+        self.setToolTip("천을 옆으로 밀었다 놓으면 흔들려요. 받침대를 잡으면 옮길 수 있어요.")
+
+    def cloth_transform(self):
+        center = self.WIDTH / 2
+        return QTransform().translate(center, 7).rotate(self.angle).translate(-center, -7)
+
+    def perch(self):
+        seat = self.cloth_transform().map(QPointF(self.WIDTH / 2, self.SEAT_Y))
+        return self.mapToGlobal((seat * self.scale).toPoint())
+
+    def cloth_contains(self, point):
+        inverse, _ = self.cloth_transform().inverted()
+        return self.CLOTH.contains(inverse.map(point / self.scale))
+
+    def accepts(self, cursor, feet):
+        return any(self.cloth_contains(QPointF(self.mapFromGlobal(point))) for point in (cursor, feet))
+
+    def set_angle(self, angle):
+        self.angle = angle
+        self.swayed.emit(angle)
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.cloth_contains(event.position()):
+            self.swing.stop()
+            self.pull_origin = event.globalPosition().x()
+            self.release_angle = self.angle
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.pull_origin is not None and event.buttons() & Qt.LeftButton:
+            self.pull_to(event.globalPosition().x())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def pull_to(self, x):
+        angle = self.release_angle - (x - self.pull_origin) / (1.9 * self.scale)
+        self.set_angle(max(-self.MAX_ANGLE, min(self.MAX_ANGLE, angle)))
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.pull_origin is not None:
+            x = event.globalPosition().x()
+            self.pull_to(x)
+            moved = abs(x - self.pull_origin) >= QApplication.startDragDistance()
+            side = 1 if event.position().x() < self.width() / 2 else -1
+            self.pull_origin = None
+            self.release_angle = self.angle
+            self.release_velocity = 0 if moved else side * 33
+            self.setCursor(Qt.OpenHandCursor)
+            self.clock.start()
+            self.swing.start()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def advance_swing(self):
+        elapsed = self.clock.elapsed() / 1000
+        decay = exp(-self.DAMPING * elapsed)
+        sine_amplitude = (self.release_velocity + self.DAMPING * self.release_angle) / self.FREQUENCY
+        if decay * hypot(self.release_angle, sine_amplitude) < .22:
+            self.swing.stop()
+            self.set_angle(0.0)
+        else:
+            phase = self.FREQUENCY * elapsed
+            self.set_angle(decay * (self.release_angle * cos(phase) + sine_amplitude * sin(phase)))
+
+    def hideEvent(self, event):
+        self.pull_origin = None
+        self.swing.stop()
+        self.set_angle(0.0)
+        super().hideEvent(event)
+
+    @classmethod
+    def make_art(cls):
+        art = QPixmap(cls.WIDTH, cls.HEIGHT)
+        art.fill(Qt.transparent)
+        painter = QPainter(art)
+        for x, width, y, height, color in (
+            (4, 74, 48, 2, "#b8a194"), (5, 21, 45, 4, "#644443"),
+            (56, 21, 45, 4, "#644443"), (9, 7, 8, 38, "#624541"),
+            (66, 7, 8, 38, "#624541"), (11, 3, 9, 37, "#cb956b"),
+            (68, 3, 9, 37, "#cb956b"), (11, 1, 11, 33, "#ecc196"),
+            (68, 1, 11, 33, "#ecc196"), (8, 9, 7, 3, "#d5a079"),
+            (65, 9, 7, 3, "#d5a079"), (7, 17, 46, 1, "#e4af81"),
+            (58, 17, 46, 1, "#e4af81"), (12, 2, 13, 2, "#76535c"),
+            (68, 2, 13, 2, "#76535c"),
+        ):
+            painter.fillRect(x, y, width, height, QColor(color))
+        painter.end()
+        return art
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.drawPixmap(self.rect(), self.art)
+        painter.scale(self.scale, self.scale)
+        cloth = self.cloth_transform()
+        for post, end in ((QPointF(13, 14), QPointF(18, 20)), (QPointF(69, 14), QPointF(64, 20))):
+            painter.setPen(QPen(QColor("#684c54"), 3))
+            painter.drawLine(post, cloth.map(end))
+            painter.setPen(QPen(QColor("#e8baa7"), 1))
+            painter.drawLine(post, cloth.map(end))
+        painter.setWorldTransform(cloth, True)
+        painter.setPen(Qt.NoPen)
+        for points, color in (
+            ([(16, 19), (20, 18), (24, 23), (30, 26), (41, 28), (52, 26), (58, 23),
+              (62, 18), (66, 19), (62, 28), (56, 34), (48, 38), (34, 38), (26, 34), (20, 28)], "#614661"),
+            ([(18, 20), (23, 24), (30, 28), (41, 30), (52, 28), (59, 24), (64, 20),
+              (60, 29), (54, 34), (46, 36), (36, 36), (28, 34), (22, 29)], "#aa799c"),
+            ([(20, 22), (27, 27), (35, 30), (47, 30), (55, 27), (62, 22),
+              (59, 27), (54, 30), (46, 33), (36, 33), (28, 30), (23, 27)], "#ecbbc8"),
+        ):
+            painter.setBrush(QColor(color))
+            painter.drawPolygon(QPolygon([QPoint(x, y) for x, y in points]))
+        for x, y in ((27, 31), (32, 34), (38, 35), (43, 35), (48, 34), (53, 32)):
+            painter.fillRect(x, y, 2, 1, QColor("#f3d1ce"))
 
 
 class CatTunnel(CatFurniture):

@@ -1,6 +1,13 @@
 # 모루 개발 인수인계서
 
-다른 PC에서 이어서 개발할 때는 공개 저장소의 `main`을 사용한다. **Windows v0.1.11** 배포 기준은 `v0.1.11` 태그로 확인할 수 있다. [저장소](https://github.com/breadhun0814/moru-desktop-pet) · [Windows v0.1.11 릴리스](https://github.com/breadhun0814/moru-desktop-pet/releases/tag/v0.1.11)
+다른 PC에서 이어서 개발할 때는 공개 저장소의 `main`을 사용한다. **Windows v0.1.12** 배포 기준은 `v0.1.12` 태그로 확인할 수 있다. [저장소](https://github.com/breadhun0814/moru-desktop-pet) · [Windows v0.1.12 릴리스](https://github.com/breadhun0814/moru-desktop-pet/releases/tag/v0.1.12)
+
+## v0.1.12에서 바뀐 점
+
+- **내 PC** 파일 검색은 파일명 일치 결과를 먼저 표시한다. 10개보다 적으면 기본 색인에서 최근 수정된 파일 최대 512개의 이름을 E5 임베딩으로 비교한다. 확장자 조건을 적용하고 문서 본문은 읽지 않는다. 모델과 토크나이저가 약 135 MB이며, EXE와 포터블 ZIP에 포함한다. 소스 실행에서는 `./Get-FilenameSearchModel.ps1`로 설치한다.
+- **모루 알람**, **앱 알림**, **다운로드 마중**이 둥근 말풍선을 공유한다. 알람은 확인할 때까지 남고 다운로드 마중은 약 9.5초 후 닫힌다. 동시에 표시될 때는 다른 쪽이나 위아래에 배치한다.
+- 우클릭 메뉴의 **작업 관리자**가 Windows 작업 관리자를 연다. **행동 → 랜덤 이동 / 포탈 링**은 자율 산책이 꺼져 있어도 한 번 실행한다. 포탈 링은 모루가 중심으로 작아졌다가 출구에서 다시 나타난다. **놀이터 → 흔들 해먹**은 모루를 올려 놓고 천을 밀면 함께 흔들린다.
+- 자동 테스트 38개를 통과했다. Windows에서 테스트 파일로 다운로드 완료 말풍선, 알람과 동시 배치, 작업 관리자 실행을 확인했다. 실제 E5 모델로 `슬라이드.txt`를 먼저, `발표자료 최종.txt`를 의미 후보로 추천하고 선택하는 흐름을 확인했다. 다른 물리 PC에서의 확인은 남아 있다.
 
 ## v0.1.11의 사용 흐름
 
@@ -33,6 +40,7 @@ Set-Location .\moru-desktop-pet
 git status --short --branch
 py -3.12 --version
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-Moru.ps1 -Voice
+& .\Get-FilenameSearchModel.ps1
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 & .\.venv\Scripts\python.exe -m moru --chat
 ```
@@ -62,7 +70,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-Moru.ps1 -Voice
 
 - **파일명 검색과 행동**은 **내 PC** 모드에서 실행된다. 구독 연결이나 로컬 LLM 설치 없이 쓸 수 있다.
 - **마이크 인식**은 모루의 **마이크 설정**에서 Whisper 또는 Vosk 팩을 설치한 다음 입력 장치를 고른다. Windows의 데스크톱 앱 마이크 접근도 켜져 있어야 한다.
-- **답변 읽기**는 **설정 → 대화와 소리**에서 켠다. 공식 v0.1.11 EXE와 ZIP에는 Supertonic 3의 한국어 읽기에 사용하는 음성 팩이 들어 있다. 소스 실행에서도 아래의 다운로드를 완료한 뒤 PowerShell에 `$env:MORU_NATURAL_VOICE_PATH = (Resolve-Path .\.models\supertonic-3-ko).Path`를 설정하면 해당 콘솔에서 읽을 수 있다. **음성 미리 듣기**로 확인한다.
+- **답변 읽기**는 **설정 → 대화와 소리**에서 켠다. v0.1.12 EXE와 ZIP에는 Supertonic 3의 한국어 읽기에 사용하는 음성 팩이 들어 있다. 소스 실행에서도 아래의 다운로드를 완료한 뒤 PowerShell에 `$env:MORU_NATURAL_VOICE_PATH = (Resolve-Path .\.models\supertonic-3-ko).Path`를 설정하면 해당 콘솔에서 읽을 수 있다. **음성 미리 듣기**로 확인한다.
 - **설정과 계정**은 기본적으로 `%LOCALAPPDATA%\Moru`에 있다. ChatGPT 연결 정보는 Windows 사용자 범위 DPAPI를 사용하므로 새 PC에서는 브라우저 승인을 다시 진행한다. `settings.json`을 옮기더라도 기존 PC의 마이크 장치명과 음성 팩 경로는 새 PC에서 다시 고른다. 공개 저장소에 사용자 설정, 로그인 정보, 개인 파일은 커밋하지 않는다.
 - 일정, 알람 예약, 앱별 알림 선택은 `settings.json`에 보관한다. 다른 PC로 옮길 때 이 파일을 백업해 복사할 수 있다. Windows가 부여한 알림 접근 권한은 새 PC에서 다시 설정한다.
 
@@ -72,6 +80,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-Moru.ps1 -Voice
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pip install -r packaging/requirements.txt
+& .\Get-FilenameSearchModel.ps1
 @'
 from pathlib import Path
 from threading import Event

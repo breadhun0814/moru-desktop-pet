@@ -2,10 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from moru.dialogue import Command, build_graph, cat_speech, invoke, parse
-from moru.library import Cancelled, copy_to_desktop, evidence, scan, search
+from moru.library import Cancelled, Candidate, copy_to_desktop, evidence, scan, search
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -108,6 +108,27 @@ class MoruRegression(unittest.TestCase):
         self.assertEqual(parse("모루야, 온결은행 찾아줘").query, "온결은행")
         self.assertEqual(parse("간식 일지.txt").kind, "find")
         self.assertEqual(cat_speech("복사했어요."), "복사했다냥")
+
+    def test_semantic_filename_matches_fill_after_literal_results(self):
+        root = self.roots[1]
+        exact = root / "슬라이드.txt"
+        similar = root / "발표자료 최종.txt"
+        for path in (exact, similar):
+            path.write_text("테스트", encoding="utf-8")
+        self.docs = scan(self.roots, self.docs, self.cancel)
+        semantic = Mock(failed=False)
+        semantic.search.return_value = [Candidate(self.docs[similar], None, .9, semantic=True)]
+        result = self.invoke("슬라이드 찾아줘", filename_embeddings=semantic)
+        self.assertEqual([item.doc.path for item in result.candidates], [exact, similar])
+        self.assertEqual(semantic.search.call_args.args[2:4], ({exact}, 9))
+
+        for number in range(9):
+            (root / f"슬라이드 {number}.txt").write_text("테스트", encoding="utf-8")
+        self.docs = scan(self.roots, self.docs, self.cancel)
+        semantic.search.reset_mock()
+        result = self.invoke("슬라이드 찾아줘", filename_embeddings=semantic)
+        self.assertEqual(len(result.candidates), 10)
+        semantic.search.assert_not_called()
 
     def test_compound_pet_action(self):
         self.assertEqual(parse("파일 돌려주고 춤춰").actions, (35, 26))

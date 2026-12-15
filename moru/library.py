@@ -77,6 +77,7 @@ class Candidate:
     doc: Document
     passage: Passage | None
     score: float
+    semantic: bool = False
 
 
 def blocks(text, label):
@@ -253,7 +254,7 @@ def search(docs, query, vectors=None, mode="hybrid", cancel=None):
     return sorted(ranked, key=lambda item: (-item.score, str(item.doc.path).casefold()))[:8]
 
 
-def filename_scorer(query):
+def filename_query(query):
     query = normalize(query).strip().strip('"“”')
     extension = ""
     if query_has_filename(query):
@@ -263,6 +264,11 @@ def filename_scorer(query):
         head, _, last = query.rpartition(" ")
         if "." + last.removeprefix(".") in SEARCH_EXTENSIONS or re.fullmatch(r"\.[a-z0-9]{1,12}", last):
             query, extension = head, "." + last.removeprefix(".")
+    return query, extension
+
+
+def filename_scorer(query):
+    query, extension = filename_query(query)
     phrase = compact(query)
     terms = re.findall(r"[^\W_]+", query)
 

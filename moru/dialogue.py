@@ -10,9 +10,10 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
+from .filename_embeddings import FilenameEmbeddings
 from .library import (
     Cancelled, Candidate, Document, Passage, check, copy_to_desktop, desktop_path,
-    FILENAME_RESULT_LIMIT, evidence, filename_order, find_on_drives, query_has_filename, read_doc, search_filenames, verify,
+    FILENAME_RESULT_LIMIT, evidence, filename_order, find_on_drives, query_has_filename, read_doc, scan, search_filenames, verify,
 )
 
 ACTIONS = (
@@ -152,6 +153,7 @@ class GraphState(TypedDict, total=False):
     drives: tuple
     excluded: tuple
     fresh_roots: tuple
+    filename_embeddings: FilenameEmbeddings | None
 
 
 def interpret(state):
@@ -183,6 +185,14 @@ def retrieve(state):
             candidates += find_on_drives(command.query, state["drives"], state.get("excluded", ()), state["cancel"])
             merged = {item.doc.path: item for item in candidates}
             candidates = sorted(merged.values(), key=filename_order)[:FILENAME_RESULT_LIMIT]
+        semantic = state.get("filename_embeddings")
+        remaining = FILENAME_RESULT_LIMIT - len(candidates)
+        if command.kind == "find" and remaining and semantic and not semantic.failed:
+            if state.get("progress"):
+                state["progress"]("semantic")
+            indexed = state["docs"] or scan((), {}, state["cancel"], metadata_roots=state.get("fresh_roots", ()))
+            candidates += semantic.search(indexed.values(), command.query,
+                                          {item.doc.path for item in candidates}, remaining, state["cancel"])
     check(state["cancel"])
     if not candidates:
         return {"result": Result("empty", "찾은 파일이 없어요. 파일명의 일부나 확장자를 입력해 다시 찾아보세요.")}
