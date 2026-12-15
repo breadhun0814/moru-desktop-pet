@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBitmap, QColor, QFont, QImage, QPainter, QPixmap, QPolygon, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -58,6 +58,7 @@ class Pet(QWidget):
     drag_started = Signal()
     walk_finished = Signal()
     auto_motion_finished = Signal()
+    tower_rest_changed = Signal(str)
 
     def __init__(self, size=3, top=True):
         super().__init__()
@@ -68,6 +69,10 @@ class Pet(QWidget):
         self.setAcceptDrops(True)
         self.microphone_state = ""
         self.tower_rest = ""
+        self.tower_wake_progress = 0.0
+        self.tunnel_motion = ""
+        self.tunnel_mouth_x = 0
+        self.tunnel_progress = 0.0
         self.wheel_running = False
         self.toy_moving = False
         self.feather_pose = ""
@@ -167,15 +172,19 @@ class Pet(QWidget):
 
     def set_tower_rest(self, resting):
         self.tower_sleep.stop()
-        self.tower_rest = "rest" if resting else ""
+        self.set_tower_pose("rest" if resting else "")
         if resting:
             self.tower_sleep.start()
-        self.update()
+
+    def set_tower_pose(self, pose):
+        if self.tower_rest != pose:
+            self.tower_rest = pose
+            self.tower_rest_changed.emit(pose)
+            self.update()
 
     def doze_on_tower(self):
-        if self.tower_rest:
-            self.tower_rest = "sleep"
-            self.update()
+        if self.tower_rest == "rest":
+            self.set_tower_pose("sleep")
 
     def attach_icon(self, icon, name, bounds):
         if self.ghost:
@@ -362,11 +371,12 @@ class Pet(QWidget):
     @staticmethod
     def load_motions():
         motions = {}
-        for name in ("idle", "read", "carry", "sleep", "search", "copy"):
+        for name, count in {"idle": 4, "read": 4, "carry": 4, "sleep": 4,
+                            "search": 4, "copy": 4, "tower-wake": 6}.items():
             sheet = QImage(str(Path(__file__).parent / "assets" / "motion" / (name + ".png")))
-            if sheet.isNull() or sheet.width() != 384 or sheet.height() != 96:
+            if sheet.isNull() or sheet.width() != 96 * count or sheet.height() != 96:
                 raise RuntimeError(f"모루 {name} 모션 시트 형식이 올바르지 않습니다.")
-            motions[name] = [QPixmap.fromImage(sheet.copy(index * 96, 0, 96, 96)) for index in range(4)]
+            motions[name] = [QPixmap.fromImage(sheet.copy(index * 96, 0, 96, 96)) for index in range(count)]
         return motions
 
     @staticmethod
@@ -414,6 +424,14 @@ class Pet(QWidget):
         if self.file_play:
             painter.restore()
             self.draw_file_play(painter)
+            return
+        if self.tunnel_motion:
+            self.draw_tunnel_motion(painter)
+            painter.restore()
+            return
+        if self.tower_rest in ("wake", "dismount"):
+            self.draw_tower_wake(painter)
+            painter.restore()
             return
         if self.tower_rest and not self.action and self.stage == "idle":
             motion = "sleep" if self.tower_rest == "sleep" else "idle"
@@ -617,6 +635,60 @@ class Pet(QWidget):
         event.setDropAction(Qt.CopyAction)
         event.accept()
         self.files_dropped.emit(files, self.mapToGlobal(event.position().toPoint()))
+
+    def show_tunnel_motion(self, motion, progress=0.0, mouth_x=0):
+        self.tunnel_motion = motion
+        self.tunnel_progress = progress
+        self.tunnel_mouth_x = mouth_x
+        self.update()
+
+    def draw_tunnel_motion(self, painter):
+        motion = self.tunnel_motion
+        if motion == "inside":
+            return
+        if motion in ("enter", "peek", "exit"):
+            cut = max(0, min(44, (self.tunnel_mouth_x - self.x()) / self.scale))
+            keep_left = (self.direction > 0) == (motion == "enter")
+            if (cut <= 0 and keep_left) or (cut >= 44 and not keep_left):
+                return
+            painter.setClipRect(QRectF(0, 0, cut, 43) if keep_left else QRectF(cut, 0, 44 - cut, 43))
+        progress = self.tunnel_progress
+        sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
+        if motion == "sniff":
+            cycle = math.sin(progress * math.tau * 2)
+            frame = 0 if cycle <= 0 else 1
+            painter.translate(round(cycle * self.direction * 2), round(cycle))
+        elif motion == "peek":
+            frame = 0
+            painter.translate(0, -round(math.sin(progress * math.pi) * 2))
+        else:
+            frame = (self.frame + self.subframe // 2) % 16
+        source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
+        painter.drawPixmap(QRect(0, 4, 44, 39), sheet, source)
+        if motion == "sniff" and cycle > .45:
+            color = QColor("#d9c2be")
+            tip = 41 if self.direction > 0 else 3
+            painter.fillRect(tip, 21, 2, 1, color)
+            painter.fillRect(tip - self.direction * 2, 18, 2, 1, color)
+
+    def draw_tower_wake(self, painter):
+        progress = self.tower_wake_progress
+        if self.tower_rest == "wake":
+            sprites = self.motions["tower-wake"]
+            index = min(len(sprites) - 1, int(progress * len(sprites)))
+            painter.drawPixmap(QRect(2, 2, 39, 39), sprites[index])
+            return
+        if progress < .30:
+            sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
+            index = min(4, int(progress / .30 * 5))
+        else:
+            sheet = self.action_sheets[3]
+            index = min(12, 4 + int((progress - .30) / .70 * 9))
+            if self.direction < 0:
+                painter.translate(44, 0)
+                painter.scale(-1, 1)
+        source = QRect(index % 4 * 128, index // 4 * 112, 128, 112)
+        painter.drawPixmap(QRect(0, 1, 44, 39), sheet, source)
 
     def draw_roaming(self, painter):
         if self.roam_phase == "climb":

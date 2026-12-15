@@ -2,7 +2,7 @@ from math import cos, sin, tau
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygon
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
 
 class CatFurniture(QWidget):
@@ -71,11 +71,65 @@ class CatFurniture(QWidget):
         self.setCursor(Qt.OpenHandCursor)
 
 
+class NapBell(QAbstractButton):
+    def __init__(self, tower):
+        super().__init__(tower)
+        self.setObjectName("napBell")
+        self.setAccessibleName("낮잠 종")
+        self.setToolTip("낮잠 종 · 모루 깨우기")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.ringing = False
+        self.hide()
+
+    def configure(self, scale):
+        self.setGeometry(40 * scale, 14 * scale, 16 * scale, 17 * scale)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.scale(self.width() / 16, self.height() / 17)
+        painter.setPen(Qt.NoPen)
+        painter.fillRect(7, 0, 2, 4, QColor("#87594b"))
+        painter.translate(8, 4)
+        if self.ringing or self.isDown():
+            painter.rotate(16)
+        painter.translate(-8, -4)
+        for points, color in (
+            ([(7, 3), (9, 3), (9, 5), (11, 6), (12, 11), (14, 12),
+              (14, 14), (10, 14), (9, 16), (7, 16), (6, 14), (2, 14),
+              (2, 12), (4, 11), (5, 6), (7, 5)], "#674334"),
+            ([(7, 6), (10, 6), (11, 11), (12, 12), (4, 12),
+              (5, 11), (6, 7)], "#dfa954"),
+            ([(6, 7), (7, 6), (8, 6), (8, 8), (7, 8), (7, 10),
+              (6, 10)], "#ffe4a1"),
+        ):
+            painter.setBrush(QColor(color))
+            painter.drawPolygon(QPolygon([QPoint(x, y) for x, y in points]))
+        painter.fillRect(4, 12, 8, 1, QColor("#f6ce78"))
+        painter.fillRect(7, 14, 2, 1, QColor("#c18646"))
+
+
 class CatTower(CatFurniture):
     TITLE = "모루 캣타워"
     WIDTH = 56
     HEIGHT = 60
     SEAT_Y = 7
+
+    def __init__(self, scale, top):
+        super().__init__(scale, top)
+        self.bell = NapBell(self)
+        self.bell.configure(scale)
+
+    def configure(self, scale, top):
+        super().configure(scale, top)
+        if hasattr(self, "bell"):
+            self.bell.configure(scale)
+
+    def set_bell(self, pose):
+        self.bell.ringing = pose == "wake"
+        self.bell.setEnabled(pose == "sleep")
+        self.bell.setVisible(pose in ("sleep", "wake"))
+        self.bell.update()
 
     def accepts(self, cursor, feet):
         scale = self.scale
@@ -211,6 +265,91 @@ class CatWheel(CatFurniture):
             painter.drawPolygon(QPolygon([QPoint(x, y) for x, y in points]))
         for x, y in ((13, 60), (17, 58), (47, 58), (51, 61), (19, 4), (44, 4), (5, 21), (57, 21)):
             painter.fillRect(x, y, 1, 1, QColor("#866b57"))
+        painter.end()
+        return art
+
+
+class CatTunnel(CatFurniture):
+    TITLE = "모루 터널"
+    WIDTH = 122
+    HEIGHT = 43
+    SEAT_Y = 36
+    tapped = Signal()
+
+    def __init__(self, scale, top):
+        super().__init__(scale, top)
+        self.ripple = None
+        self.setToolTip("클릭해서 모루 부르기 · 잡고 끌어서 옮기기")
+
+    def configure(self, scale, top):
+        super().configure(max(1, scale - 1), top)
+
+    def fit(self, pet_scale, screen_width):
+        room = max(0, screen_width - 2 * 44 * pet_scale)
+        self.scale = max(1, min(pet_scale - 1, room // self.WIDTH))
+        self.setFixedSize(self.WIDTH * self.scale, self.HEIGHT * self.scale)
+
+    def mouth(self, side):
+        return self.mapToGlobal(QPoint((16 if side < 0 else 106) * self.scale, self.SEAT_Y * self.scale))
+
+    def mouseReleaseEvent(self, event):
+        clicked = (event.button() == Qt.LeftButton and self.drag_origin is not None
+                   and not self.dragged and self.rect().contains(event.position().toPoint()))
+        super().mouseReleaseEvent(event)
+        if clicked:
+            self.tapped.emit()
+
+    def set_ripple(self, position):
+        if self.ripple != position:
+            self.ripple = position
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.drawPixmap(self.rect(), self.art)
+        if self.ripple is not None:
+            painter.scale(self.scale, self.scale)
+            x = 27 + self.ripple
+            for dx, dy, width in ((-5, 0, 3), (-2, -2, 4), (2, -2, 4), (6, 0, 3)):
+                painter.fillRect(x + dx, 8 + dy, width, 1, QColor("#e9cabb"))
+
+    @classmethod
+    def make_art(cls):
+        art = QPixmap(cls.WIDTH, cls.HEIGHT)
+        art.fill(Qt.transparent)
+        painter = QPainter(art)
+        painter.setPen(Qt.NoPen)
+
+        def shape(points, color):
+            painter.setBrush(QColor(color))
+            painter.drawPolygon(QPolygon([QPoint(x, y) for x, y in points]))
+
+        def ring(x):
+            for dx, y, width, height, color in (
+                (0, 4, 29, 36, "#564154"), (1, 5, 27, 34, "#bc8a84"),
+                (3, 7, 23, 31, "#e3b6a4"), (5, 9, 19, 26, "#986b72"),
+                (7, 11, 15, 22, "#493748"), (8, 13, 13, 18, "#352c40"),
+            ):
+                painter.setBrush(QColor(color))
+                painter.drawEllipse(x + dx, y, width, height)
+            painter.fillRect(x + 9, 31, 11, 2, QColor("#715163"))
+            painter.fillRect(x + 10, 34, 9, 1, QColor("#edc6af"))
+
+        shape([(10, 34), (111, 34), (118, 39), (109, 41), (9, 41), (3, 39)], "#615067")
+        shape([(14, 5), (33, 5), (53, 2), (73, 3), (94, 6), (107, 5), (112, 10),
+               (112, 33), (106, 38), (91, 38), (69, 40), (49, 39), (31, 37), (14, 39)], "#584959")
+        shape([(14, 7), (34, 7), (53, 4), (72, 5), (93, 8), (107, 7), (110, 11),
+               (110, 32), (105, 36), (89, 36), (68, 38), (49, 37), (30, 35), (14, 37)], "#947186")
+        shape([(19, 10), (36, 10), (54, 7), (69, 8), (95, 11), (105, 10), (109, 14),
+               (107, 23), (93, 24), (69, 23), (52, 24), (32, 24), (18, 23)], "#bb98a0")
+        shape([(18, 27), (38, 28), (56, 26), (77, 29), (99, 28), (109, 24), (109, 30),
+               (103, 34), (89, 34), (70, 36), (51, 35), (32, 33), (19, 35)], "#805d78")
+        for x, y in ((33, 7), (54, 4), (75, 5), (94, 8)):
+            shape([(x, y), (x + 3, y), (x + 1, y + 11), (x + 2, y + 24),
+                   (x + 4, y + 28), (x + 1, y + 30), (x - 1, y + 25), (x - 2, y + 12)], "#d8aeb0")
+            painter.fillRect(x + 2, y + 13, 1, 8, QColor("#694d69"))
+        ring(1)
+        ring(92)
         painter.end()
         return art
 

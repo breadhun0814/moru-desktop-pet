@@ -22,6 +22,7 @@ class DesktopItem:
     path: Path | None
     x: int
     y: int
+    is_folder: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,27 +120,35 @@ def desktop_view():
         yield stack, view, folder, (origin.x, origin.y)
 
 
-def file_path(folder, pidl):
+def filesystem_entry(folder, pidl):
     shell = C.windll.shell32
     item = Pointer()
     create = shell.SHCreateItemWithParent
     create.argtypes = (Pointer, Pointer, Pointer, Pointer, Pointer)
     if create(None, folder, pidl, guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), C.byref(item)) < 0 or not item:
-        return None
+        return None, False
     with ExitStack() as stack:
         acquired(stack, item)
-        filesystem, is_folder = 0x40000000, 0x20000000
+        # Physical folders and files have SFGAO_FILESYSTEM. Shell-only icons such
+        # as the Recycle Bin have no filesystem path on the desktop.
+        filesystem, folder_flag = 0x40000000, 0x20000000
         attributes = Unsigned()
-        if com(item, 6, (Unsigned, Pointer), filesystem | is_folder, C.byref(attributes)) < 0:
-            return None
-        if attributes.value & (filesystem | is_folder) != filesystem:
-            return None
+        if com(item, 6, (Unsigned, Pointer), filesystem | folder_flag, C.byref(attributes)) < 0:
+            return None, False
+        if not attributes.value & filesystem:
+            return None, False
         path = Pointer()
         if com(item, 5, (Unsigned, Pointer), 0x80058000, C.byref(path)) >= 0 and path:
             stack.callback(C.windll.ole32.CoTaskMemFree, path)
             value = Path(C.wstring_at(path))
-            return value if value.is_absolute() else None
-    return None
+            if value.is_absolute():
+                try:
+                    # Some Shell items expose a folder view of a regular file.
+                    is_folder = bool(attributes.value & folder_flag) and value.is_dir()
+                except OSError:
+                    is_folder = False
+                return value, is_folder
+    return None, False
 
 
 def read_items(stack, view, folder, cancel):
@@ -154,7 +163,8 @@ def read_items(stack, view, folder, cancel):
         stack.callback(C.windll.ole32.CoTaskMemFree, pidl)
         pos = Point()
         if com(view, 11, (Pointer, Pointer), pidl, C.byref(pos)) >= 0:
-            items.append(DesktopItem(pidl.value, file_path(folder, pidl), pos.x, pos.y))
+            path, is_folder = filesystem_entry(folder, pidl)
+            items.append(DesktopItem(pidl.value, path, pos.x, pos.y, is_folder))
     return items
 
 
@@ -214,8 +224,8 @@ def icon_slots(items, bounds, spacing):
 
 def plan_icon_moves(items, bounds, spacing, organize):
     inside, slots = icon_slots(items, bounds, spacing)
-    files = [item for item in inside if item.path is not None]
-    if not files:
+    movable = [item for item in inside if item.path is not None]
+    if not movable:
         return []
 
     def free_from(blockers):
@@ -223,17 +233,17 @@ def plan_icon_moves(items, bounds, spacing, organize):
 
     if not organize:
         vacancies = free_from(items)
-        return [(choice(files), choice(vacancies))] if vacancies else []
-    files.sort(key=lambda item: (item.path.name.casefold(), item.x, item.y))
-    fixed = [item for item in items if item not in files]
+        return [(choice(movable), choice(vacancies))] if vacancies else []
+    movable.sort(key=lambda item: (not item.is_folder, item.path.name.casefold(), item.x, item.y))
+    fixed = [item for item in items if item not in movable]
     available = free_from(fixed)
-    count = min(len(files), len(available))
-    while count < len(files):
-        available = free_from([*fixed, *files[count:]])
+    count = min(len(movable), len(available))
+    while count < len(movable):
+        available = free_from([*fixed, *movable[count:]])
         if len(available) >= count:
             break
         count = len(available)
-    return [(item, dest) for item, dest in zip(files[:count], available) if (item.x, item.y) != dest]
+    return [(item, dest) for item, dest in zip(movable[:count], available) if (item.x, item.y) != dest]
 
 
 def next_organize_move(items, bounds, spacing):
@@ -243,7 +253,7 @@ def next_organize_move(items, bounds, spacing):
     for item, destination in planned:
         if not occupied(destination, spacing, (other for other in items if other.pidl != item.pidl)):
             return item, destination
-    # A cycle can be broken by parking one file in a genuinely empty cell.
+    # A cycle can be broken by parking one icon in a genuinely empty cell.
     _, slots = icon_slots(items, bounds, spacing)
     vacancy = next((slot for slot in reversed(slots) if not occupied(slot, spacing, items)), None)
     if vacancy is None:
@@ -286,12 +296,13 @@ def plan_desktop_move(device, organize, cancel):
             planned = next(iter(plan_icon_moves(items, bounds, spacing, False)), None)
         check(cancel)
         left, top, right, bottom = bounds
-        has_files = any(item.path is not None and left <= item.x < right and top <= item.y < bottom for item in items)
+        has_movable_icons = any(item.path is not None and left <= item.x < right and top <= item.y < bottom
+                                for item in items)
         if not planned:
-            return None, monitor_origin, has_files
+            return None, monitor_origin, has_movable_icons
         item, (x, y) = planned
         ox, oy = origin
-        return IconMove(item.path, (item.x + ox, item.y + oy), (x + ox, y + oy)), monitor_origin, has_files
+        return IconMove(item.path, (item.x + ox, item.y + oy), (x + ox, y + oy)), monitor_origin, has_movable_icons
 
 
 def place_desktop_icon(device, move, cancel):

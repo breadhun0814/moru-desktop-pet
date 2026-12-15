@@ -12,21 +12,22 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QFileInfo, QFileSystemWatcher, QLocale, QPoint, QRect, QSize, Qt, QTimer, QUrl, Signal, QObject
-from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QTextOption, QWindow
+from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QFileInfo, QFileSystemWatcher, QLocale, QPoint, QRect, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal, QObject
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPalette, QTextOption, QWindow
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
-    QLabel, QListWidget, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTextEdit,
+    QLabel, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTextEdit,
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
+from .alarms import alarm_timestamp, next_occurrence, parse_alarm
 from .ball_motion import BallRoll
-from .cat_tower import CatBall, CatTeaser, CatTower, CatWheel
+from .cat_tower import CatBall, CatTeaser, CatTower, CatTunnel, CatWheel
 from .chatgpt import ChatGPTError, Subscription
 from .desktop_layout import DesktopLayoutError, IconMove, desktop_monitor_device, plan_desktop_move, place_desktop_icon
 from .dialogue import ACTIONS, Command, Result, build_graph, cat_speech, invoke, parse, pet_reply
@@ -34,7 +35,10 @@ from .downloads import DownloadTracker, read_downloads
 from .library import Cancelled, check, downloads_path, local_drives, personal_folders, scan, system_search_exclusions
 from .natural_speech import MODEL_URL as NATURAL_MODEL_URL, PACK_NAME as NATURAL_PACK_NAME, NaturalSpeech
 from .natural_speech import install_pack as install_natural_pack, pack_ready as natural_pack_ready
-from .pet import IconGhost, Pet, desktop_icon_at
+from .notifications import WindowsNotifications
+from .pet import LANDING_CONTACT_FRAME, LANDING_TICKS_PER_FRAME, IconGhost, Pet, desktop_icon_at
+from .reminder_dialog import ReminderDialog
+from .reminders import countdown, date_label, matching_reminders, read_reminders, reminder_query
 from .voice import (
     MODEL_NAME, WHISPER_PACK_NAME, Voice, install_korean_pack, install_whisper_pack,
     microphones, model_ready, whisper_ready,
@@ -44,6 +48,12 @@ PROJECT = Path(__file__).resolve().parent.parent
 EXAMPLES = (PROJECT / "examples").resolve()
 ROAM_IDLE_MS = 30_000
 PRANK_INTERVAL_MS = 20_000
+TOWER_WAKE_PART = .44
+TUNNEL_SNIFF_END = 640
+TUNNEL_ENTER_END = 1210
+TUNNEL_INSIDE_END = 1850
+TUNNEL_PEEK_END = 2720
+TUNNEL_EXIT_END = 3240
 CHAT_WIDTH = 500
 CHAT_HEIGHT = 535
 SPEECH_STYLES = {
@@ -86,15 +96,25 @@ class FeatherPounce:
     landing: QPoint
 
 
+@dataclass(frozen=True)
+class TunnelTrip:
+    origin: QPoint
+    direction: int
+    approach_ms: int
+
+
 STYLE = """
 QDialog { background: #f7f6fb; color: #29253a; }
 QDialog#moruChat { background: transparent; }
 QGroupBox { background: white; border: 1px solid #e5dff0; border-radius: 10px; margin-top: 11px; padding: 12px 10px 7px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; font-weight: 700; color: #514168; }
 QComboBox { background: white; color: #2f293e; border: 1px solid #d9d0e8; border-radius: 7px; padding: 5px 25px 5px 8px; }
-QComboBox::drop-down { width: 22px; border: none; background: #eee8fa; border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
-QComboBox::down-arrow, QSpinBox::down-arrow { image: url("@ASSET_UI@/down.png"); width: 9px; height: 5px; }
-QSpinBox::up-arrow { image: url("@ASSET_UI@/up.png"); width: 9px; height: 5px; }
+QComboBox::drop-down, QDateEdit::drop-down { width: 22px; border: none; background: #eee8fa; border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+QComboBox::down-arrow, QDateEdit::down-arrow, QAbstractSpinBox::down-arrow { image: url("@ASSET_UI@/down.png"); width: 9px; height: 5px; }
+QAbstractSpinBox::up-arrow { image: url("@ASSET_UI@/up.png"); width: 9px; height: 5px; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { width: 20px; background: #eee8fa; border: none; }
+QAbstractSpinBox::up-button { border-top-right-radius: 6px; }
+QAbstractSpinBox::down-button { border-bottom-right-radius: 6px; }
 QComboBox QAbstractItemView { background: white; color: #2f293e; selection-background-color: #664da0; selection-color: white; }
 QWidget { font-family: 'Malgun Gothic'; font-size: 10pt; color: #2f293e; }
 QLabel#title { font-size: 21pt; font-weight: 800; }
@@ -106,8 +126,10 @@ QFrame#downloadNotice { background: #fbf9ff; border: 1px solid #daccec; border-r
 QFrame#userCard { background: #eee8fa; border-radius: 11px; }
 QScrollArea { border: none; background: transparent; }
 QWidget#messages, QWidget#viewport { background: transparent; }
-QPlainTextEdit, QSpinBox, QListWidget { background: white; border: 1px solid #d9d0e8; border-radius: 7px; padding: 6px; }
-QPlainTextEdit:focus { border: 2px solid #8064b1; }
+QPlainTextEdit, QLineEdit, QAbstractSpinBox, QListWidget { background: #ffffff; border: 1px solid #d9d0e8; border-radius: 7px; padding: 6px; }
+QDateEdit, QTimeEdit { padding-right: 26px; }
+QPlainTextEdit:focus, QLineEdit:focus, QAbstractSpinBox:focus { border-color: #8064b1; }
+QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled { background: #f1edf5; color: #706781; }
 QTextEdit#chatMessage { background: transparent; border: none; padding: 0; }
 QPushButton { background: #eeebf7; color: #42345b; border: none; border-radius: 7px; padding: 7px 11px; }
 QPushButton:hover { background: #e5dcf4; }
@@ -408,6 +430,19 @@ class Controller(QObject):
     def __init__(self, app, config_dir=None, demo_icons=False):
         super().__init__()
         self.app = app
+        # Match native controls to the same light surfaces as the app stylesheet.
+        palette = QPalette(QColor("#eeebf7"), QColor("#f7f6fb"))
+        for role, color in (
+            (QPalette.WindowText, "#2f293e"), (QPalette.Text, "#2f293e"),
+            (QPalette.Base, "#ffffff"), (QPalette.AlternateBase, "#f8f4fc"),
+            (QPalette.ButtonText, "#42345b"), (QPalette.PlaceholderText, "#726881"),
+            (QPalette.Highlight, "#664da0"), (QPalette.HighlightedText, "#ffffff"),
+            (QPalette.ToolTipBase, "#fbf9ff"), (QPalette.ToolTipText, "#2f293e"),
+        ):
+            palette.setColor(role, QColor(color))
+        for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+            palette.setColor(QPalette.Disabled, role, QColor("#706781"))
+        self.app.setPalette(palette)
         self.app.setStyleSheet(STYLE.replace("@ASSET_UI@", (PROJECT / "moru/assets/ui").as_posix()))
         self.app.setQuitOnLastWindowClosed(False)
         self.home = config_dir or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Moru"
@@ -447,8 +482,21 @@ class Controller(QObject):
         self.jobs.progress.connect(self.on_progress)
         self.pet = Pet(self.cfg["size"], self.cfg["top"])
         self.tower = CatTower(self.pet.scale, self.cfg["top"])
+        self.tower_trip = QVariantAnimation(self, duration=1840, startValue=0.0, endValue=1.0)
+        self.tower_trip.valueChanged.connect(self.animate_tower_trip)
+        self.tower_trip.finished.connect(self.finish_tower_trip)
+        self.tower.bell.clicked.connect(self.ring_nap_bell)
+        self.pet.tower_rest_changed.connect(self.tower_pose_changed)
         self.wheel = CatWheel(self.pet.scale, self.cfg["top"])
         self.toy = CatTeaser(self.pet.scale, self.cfg["top"])
+        self.tunnel = CatTunnel(self.pet.scale, self.cfg["top"])
+        self.tunnel_trip = None
+        self.tunnel_run = QVariantAnimation(self)
+        self.tunnel_run.valueChanged.connect(self.animate_tunnel_trip)
+        self.tunnel_run.finished.connect(self.finish_tunnel_trip)
+        self.tunnel.tapped.connect(self.start_tunnel_trip)
+        self.tunnel.drag_requested.connect(self.move_tunnel)
+        self.tunnel.drag_finished.connect(lambda: self.remember_furniture_position(self.tunnel, "tunnel_position"))
         self.ball = CatBall(self.pet.scale, self.cfg["top"])
         self.ball_timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.roll_ball)
         self.ball_samples = deque(maxlen=8)
@@ -467,8 +515,8 @@ class Controller(QObject):
         self.layout_request = None
         self.prank_display = None
         self.organize_displays = deque()
-        self.organize_had_files = False
-        self.organized_files = set()
+        self.organize_had_icons = False
+        self.organized_paths = set()
         self.toy.drag_requested.connect(self.move_toy)
         self.toy.drag_finished.connect(self.release_toy)
         for furniture, key in ((self.tower, "tower_position"), (self.wheel, "wheel_position")):
@@ -486,6 +534,7 @@ class Controller(QObject):
         self.pet.dropped.connect(self.drop)
         self.pet.files_dropped.connect(self.play_dropped_files)
         self.pet.interacted.connect(self.record_pet_activity)
+        self.pet.interacted.connect(self.stop_tunnel_trip)
         self.pet.drag_started.connect(self.interrupt_icon_layout)
         self.pet.walk_finished.connect(self.choose_roaming_action)
         self.pet.auto_motion_finished.connect(self.resume_roaming)
@@ -513,6 +562,15 @@ class Controller(QObject):
         self.download_check = QTimer(self, singleShot=True, timeout=self.scan_downloads)
         self.download_notice = None
         self.download_notice_timer = QTimer(self, singleShot=True, timeout=self.close_download_notice)
+        self.notification_notice = None
+        self.notification_current = None
+        self.notification_queue = deque()
+        self.notification_bridge = WindowsNotifications(self)
+        self.notification_bridge.received.connect(self.app_notifications_received)
+        self.alarm_timer = QTimer(self, interval=500, timeout=self.check_alarms)
+        self.alarm_timer.start()
+        self.reminder_timer = QTimer(self, interval=15000, timeout=self.check_reminders)
+        self.reminder_timer.start()
         self.hotkey = ShowMoruHotkey(self.show_pet, self.start_voice_hotkey)
         self.has_hotkey = os.name == "nt" and bool(
             ctypes.windll.user32.RegisterHotKey(None, self.hotkey.ID, 0x4003, ord("M"))
@@ -530,18 +588,22 @@ class Controller(QObject):
         self.configure_voice()
         self.reindex()
         self.configure_downloads()
+        self.notification_bridge.configure(self.cfg["notification_enabled"], self.cfg["notification_apps"])
+        QTimer.singleShot(0, self.check_reminders)
         self.app.aboutToQuit.connect(self.stop_voice_session)
+        self.app.aboutToQuit.connect(self.notification_bridge.stop)
         self.app.aboutToQuit.connect(self.jobs.close)
 
     def load(self):
         defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True, download_alerts=True,
                         voice_enabled=True, voice_device="", voice_autosend=False, voice_capture="push",
                         voice_engine="whisper", voice_language="ko", speak_rate=0, speak_style="natural", natural_voice_path="",
-                        focus_seconds=1500,
+                        focus_seconds=1500, notification_enabled=False, notification_apps={},
+                        notification_names={}, alarms={}, reminders={},
                         chatgpt_host="", chatgpt_models={},
                         speak=False, date="", snacks=0, plays=0, mood=70, fullness=70, hat=False, reward_day="",
                         shortcuts={}, diary="", remember=False, position=[], tower_position=[], wheel_position=[],
-                        toy_position=[], ball_position=[])
+                        toy_position=[], ball_position=[], tunnel_position=[])
         try:
             data = json.loads(self.config_file.read_text(encoding="utf-8"))
             defaults.update({key: value for key, value in data.items()
@@ -607,6 +669,7 @@ class Controller(QObject):
         menu.setObjectName("petMenu")
         menu.addAction("대화하기", self.open_chat)
         menu.addAction("화면 캡처", self.open_screen_capture)
+        menu.addAction("일정 관리", self.manage_reminders)
         playground = QMenu("놀이터", menu)
         menu.addMenu(playground)
         self.tower_action = playground.addAction("캣타워")
@@ -621,6 +684,9 @@ class Controller(QObject):
         self.ball_action = playground.addAction("공 장난감")
         self.ball_action.setCheckable(True)
         self.ball_action.toggled.connect(self.toggle_ball)
+        self.tunnel_action = playground.addAction("터널 놀이")
+        self.tunnel_action.setCheckable(True)
+        self.tunnel_action.toggled.connect(self.toggle_tunnel)
         self.prank_action = menu.addAction("장난꾸러기 모드")
         self.prank_action.setCheckable(True)
         self.prank_action.toggled.connect(self.toggle_prank)
@@ -669,6 +735,7 @@ class Controller(QObject):
                 and self.pet.origin is None and not self.pet.ghost and not self.pet.action
                 and self.pet.stage == "idle" and not self.furniture_in_use()
                 and not self.toy_follow.isActive() and not self.ball_timer.isActive() and self.icon_trip is None
+                and self.tunnel_trip is None
                 and self.pet.windowHandle().screen().name() == display.qt_name):
             self.request_icon_layout("prank", display)
 
@@ -680,6 +747,7 @@ class Controller(QObject):
             self.stop_icon_trip()
             return
         self.prank_action.setChecked(False)
+        self.stop_tunnel_trip()
         self.stop_icon_trip()
         self.stop_toy_chase()
         self.stop_ball_play()
@@ -689,8 +757,8 @@ class Controller(QObject):
         if display is None:
             return
         self.organize_displays = deque(self.connected_icon_displays(display))
-        self.organize_had_files = False
-        self.organized_files.clear()
+        self.organize_had_icons = False
+        self.organized_paths.clear()
         self.continue_organizing()
 
     def continue_organizing(self):
@@ -703,15 +771,15 @@ class Controller(QObject):
 
     def finish_organizing(self):
         self.organize_action.setChecked(False)
-        count = len(self.organized_files)
+        count = len(self.organized_paths)
         if count:
             self.pet.play((30,))
         if count:
-            message = f"파일 아이콘 {count}개를 정리했어요."
-        elif self.organize_had_files:
-            message = "바탕화면 파일 아이콘이 이미 정리돼 있어요."
+            message = f"바탕화면 아이콘 {count}개를 정리했어요."
+        elif self.organize_had_icons:
+            message = "파일과 폴더 아이콘이 이미 정리돼 있어요."
         else:
-            message = "연결된 화면에 정리할 파일 아이콘이 없어요."
+            message = "연결된 화면에 정리할 파일이나 폴더 아이콘이 없어요."
         self.tray.showMessage("모루 · 정리하기", message)
 
     def interrupt_icon_layout(self):
@@ -766,12 +834,12 @@ class Controller(QObject):
                 message = str(error) if isinstance(error, DesktopLayoutError) else "Windows 바탕화면에 연결할 수 없어요."
                 self.tray.showMessage("모루 · 바탕화면 배치", message)
             return
-        operation, display, (move, origin, has_files) = value
+        operation, display, (move, origin, has_icons) = value
         screen = next((screen for screen in self.app.screens() if screen.name() == display.qt_name), None)
         if operation == "organize":
             if not self.organize_action.isChecked() or not self.organize_displays or self.organize_displays[0] != display:
                 return
-            self.organize_had_files |= has_files
+            self.organize_had_icons |= has_icons
             if move is None or screen is None:
                 self.organize_displays.popleft()
                 self.continue_organizing()
@@ -779,7 +847,7 @@ class Controller(QObject):
         can_prank = self.prank_action.isChecked() and not self.focus_until and self.prank_display == display
         if (move and screen and (operation == "organize" or can_prank)
                 and self.pet.isVisible() and self.pet.origin is None and not self.furniture_in_use()
-                and not self.toy_follow.isActive() and not self.ball_timer.isActive()
+                and not self.toy_follow.isActive() and not self.ball_timer.isActive() and self.tunnel_trip is None
                 and (operation == "organize" or self.pet.windowHandle().screen() == screen)):
             self.stop_icon_trip()
             self.start_icon_trip(move, display.device, screen, origin, operation == "prank")
@@ -888,7 +956,7 @@ class Controller(QObject):
             if moved:
                 self.pet.play((11,))
         elif moved:
-            self.organized_files.add(trip.move.path)
+            self.organized_paths.add(trip.move.path)
             QTimer.singleShot(180, self.continue_organizing)
         else:
             self.organize_action.setChecked(False)
@@ -950,6 +1018,44 @@ class Controller(QObject):
                     self.position_chat()
                 self.schedule_random()
 
+    def tower_pose_changed(self, pose):
+        self.tower.set_bell(pose)
+        if pose not in ("wake", "dismount"):
+            self.tower_trip.stop()
+
+    def ring_nap_bell(self):
+        if self.pet.tower_rest != "sleep" or not self.tower.isVisible() or not self.pet.isVisible():
+            return
+        self.record_pet_activity()
+        self.pet.clear_icon()
+        self.pet.play(())
+        self.pet.set_stage("idle")
+        self.pet.tower_wake_progress = 0.0
+        self.pet.set_tower_pose("wake")
+        self.tower_trip.start()
+
+    def animate_tower_trip(self, elapsed):
+        if self.pet.tower_rest not in ("wake", "dismount"):
+            return
+        if elapsed < TOWER_WAKE_PART:
+            self.pet.tower_wake_progress = elapsed / TOWER_WAKE_PART
+            self.pet.update()
+            return
+        self.pet.tower_wake_progress = (elapsed - TOWER_WAKE_PART) / (1.0 - TOWER_WAKE_PART)
+        self.pet.set_tower_pose("dismount")
+        self.align_pet_to_furniture(self.tower)
+        if self.chat.isVisible():
+            self.position_chat()
+        self.pet.update()
+
+    def finish_tower_trip(self):
+        if self.pet.tower_rest != "dismount":
+            return
+        self.pet.landing_tick = LANDING_CONTACT_FRAME * LANDING_TICKS_PER_FRAME
+        self.pet.landing_sway = 0.0
+        self.pet.set_tower_rest(False)
+        self.remember_position(self.pet.pos())
+
     def toggle_wheel(self, shown):
         self.record_pet_activity()
         if shown:
@@ -969,6 +1075,149 @@ class Controller(QObject):
             self.wheel.set_running(False)
             self.pet.update()
 
+    def position_tunnel(self, position=None, screen=None):
+        pet = self.pet.geometry()
+        anchor = pet.center() if position is None else position
+        screen = screen or self.app.screenAt(anchor) or self.app.primaryScreen()
+        area = screen.availableGeometry()
+        tunnel = self.tunnel
+        tunnel.fit(self.pet.scale, area.width())
+        margin = min(pet.width(), max(0, (area.width() - tunnel.width()) // 2))
+        if position is None:
+            x = pet.right() + 5 * self.pet.scale
+            if x + tunnel.width() + margin > area.right() + 1:
+                x = pet.left() - 5 * self.pet.scale - tunnel.width()
+            position = QPoint(x, pet.bottom() - tunnel.SEAT_Y * tunnel.scale)
+        left, right = area.left() + margin, area.right() + 1 - tunnel.width() - margin
+        bottom = area.bottom() + 1 - tunnel.height()
+        top = min(bottom, area.top() + max(0, 40 * self.pet.scale - tunnel.SEAT_Y * tunnel.scale))
+        tunnel.move(max(left, min(position.x(), right)), max(top, min(position.y(), bottom)))
+
+    def show_tunnel(self):
+        screen = self.app.screenAt(self.pet.geometry().center()) or self.app.primaryScreen()
+        saved = self.cfg["tunnel_position"]
+        position = QPoint(*saved) if len(saved) == 2 and all(type(value) is int for value in saved) else None
+        if position is not None and self.app.screenAt(position) != screen:
+            position = None
+        self.position_tunnel(position, screen)
+        self.tunnel.show()
+        self.pet.raise_()
+
+    def toggle_tunnel(self, shown):
+        if shown:
+            self.show_pet()
+            if not self.tunnel.isVisible():
+                self.show_tunnel()
+            self.start_tunnel_trip()
+        else:
+            self.stop_tunnel_trip()
+            self.tunnel.hide()
+
+    def move_tunnel(self, position, cursor):
+        self.stop_tunnel_trip()
+        self.position_tunnel(position, self.app.screenAt(cursor))
+
+    def tunnel_point(self, side, offset=0):
+        return self.tunnel.mouth(side) + QPoint(round(offset * self.pet.scale), -40 * self.pet.scale)
+
+    def start_tunnel_trip(self):
+        if self.tunnel_trip is not None or not self.tunnel.isVisible() or not self.pet.isVisible():
+            return
+        self.stop_toy_chase()
+        self.stop_ball_play()
+        self.interrupt_icon_layout()
+        self.stop_wheel()
+        self.pet.set_tower_rest(False)
+        self.jobs.cancel("icon")
+        self.jobs.cancel("delivery")
+        self.pet.clear_icon()
+        self.pet.play(())
+        self.pet.set_stage("idle")
+        self.pet.landing_tick = None
+        origin = self.pet.pos()
+        direction = 1 if self.pet.geometry().center().x() <= self.tunnel.geometry().center().x() else -1
+        entrance = self.tunnel_point(-direction, -38 if direction > 0 else -6)
+        if self.app.screenAt(self.pet.geometry().center()) != self.app.screenAt(self.tunnel.geometry().center()):
+            # Start outside the tunnel on its monitor when replayed after a cross-monitor drag.
+            origin = entrance + QPoint(-direction * 12 * self.pet.scale, 0)
+            self.pet.move(origin)
+        distance = hypot(entrance.x() - origin.x(), entrance.y() - origin.y())
+        approach_ms = max(250, min(2000, round(1000 * distance / (68 * self.pet.scale))))
+        self.tunnel_trip = TunnelTrip(origin, direction, approach_ms)
+        self.record_pet_activity()
+        self.pet.raise_()
+        self.tunnel_run.setStartValue(0)
+        self.tunnel_run.setEndValue(approach_ms + TUNNEL_EXIT_END)
+        self.tunnel_run.setDuration(approach_ms + TUNNEL_EXIT_END)
+        self.tunnel_run.start()
+
+    def animate_tunnel_trip(self, total_elapsed):
+        trip = self.tunnel_trip
+        if trip is None:
+            return
+        direction = trip.direction
+        elapsed = total_elapsed - trip.approach_ms
+        entrance = self.tunnel_point(-direction, -38 if direction > 0 else -6)
+        covered = self.tunnel_point(-direction, 0 if direction > 0 else -44)
+        exit_hidden = self.tunnel_point(direction, -44 if direction > 0 else 0)
+        face = exit_hidden + QPoint(22 * direction * self.pet.scale, 0)
+        outside = exit_hidden + QPoint(49 * direction * self.pet.scale, 0)
+        self.pet.direction = direction
+        mouth_x = self.tunnel.mouth(-direction if elapsed < TUNNEL_ENTER_END else direction).x()
+        ripple = None
+
+        def between(start, end, progress):
+            return start + (end - start) * progress
+
+        if elapsed < 0:
+            motion = "approach"
+            progress = total_elapsed / trip.approach_ms
+            self.pet.direction = 1 if entrance.x() >= trip.origin.x() else -1
+            point = between(trip.origin, entrance, progress)
+        elif elapsed < TUNNEL_SNIFF_END:
+            motion, progress, point = "sniff", elapsed / TUNNEL_SNIFF_END, entrance
+        elif elapsed < TUNNEL_ENTER_END:
+            motion = "enter"
+            progress = (elapsed - TUNNEL_SNIFF_END) / (TUNNEL_ENTER_END - TUNNEL_SNIFF_END)
+            point = between(entrance, covered, progress)
+        elif elapsed < TUNNEL_INSIDE_END:
+            motion, point = "inside", covered
+            progress = (elapsed - TUNNEL_ENTER_END) / (TUNNEL_INSIDE_END - TUNNEL_ENTER_END)
+            ripple = round((progress if direction > 0 else 1 - progress) * 62)
+        elif elapsed < TUNNEL_PEEK_END:
+            motion = "peek"
+            progress = (elapsed - TUNNEL_INSIDE_END) / (TUNNEL_PEEK_END - TUNNEL_INSIDE_END)
+            reach = min(1.0, progress / .44)
+            point = between(exit_hidden, face, reach * (2 - reach))
+        else:
+            motion = "exit"
+            progress = min(1.0, (elapsed - TUNNEL_PEEK_END) / (TUNNEL_EXIT_END - TUNNEL_PEEK_END))
+            point = between(face, outside, progress)
+        screen = self.app.screenAt(self.tunnel.geometry().center()) or self.app.primaryScreen()
+        self.keep_pet_on_screen(point, screen)
+        self.pet.show_tunnel_motion(motion, progress, mouth_x)
+        self.tunnel.set_ripple(ripple)
+
+    def stop_tunnel_trip(self, *, settle=True):
+        trip = self.tunnel_trip
+        if trip is None:
+            return
+        self.tunnel_trip = None
+        self.tunnel_run.stop()
+        motion = self.pet.tunnel_motion
+        if settle and motion in ("enter", "inside", "peek", "exit"):
+            side = trip.direction if motion in ("peek", "exit") else -trip.direction
+            point = self.tunnel_point(side, 5 if side > 0 else -49)
+            screen = self.app.screenAt(self.tunnel.geometry().center()) or self.app.primaryScreen()
+            self.keep_pet_on_screen(point, screen)
+        self.pet.show_tunnel_motion("")
+        self.tunnel.set_ripple(None)
+        self.schedule_random()
+
+    def finish_tunnel_trip(self):
+        self.stop_tunnel_trip(settle=False)
+        self.remember_position(self.pet.pos())
+
     def toggle_toy(self, shown):
         if shown:
             self.record_pet_activity()
@@ -980,6 +1229,7 @@ class Controller(QObject):
     def move_toy(self, position, cursor):
         self.position_furniture(self.toy, position, self.app.screenAt(cursor))
         if not self.toy_follow.isActive() or not self.toy_drag_held:
+            self.stop_tunnel_trip()
             self.stop_ball_play()
             self.stop_toy_chase()
             self.interrupt_icon_layout()
@@ -1146,6 +1396,7 @@ class Controller(QObject):
         if distance < 2:
             return
         speed = min(680, max(95, distance / max(.04, last_time - first_time)))
+        self.stop_tunnel_trip()
         self.stop_toy_chase()
         self.interrupt_icon_layout()
         self.stop_wheel()
@@ -1226,7 +1477,33 @@ class Controller(QObject):
         return None
 
     def align_pet_to_furniture(self, furniture):
-        self.pet.move(furniture.perch() - QPoint(self.pet.width() // 2, 40 * self.pet.scale))
+        origin = furniture.perch() - QPoint(self.pet.width() // 2, 40 * self.pet.scale)
+        if furniture is self.tower and self.pet.tower_rest == "dismount":
+            screen = self.app.screenAt(furniture.perch()) or self.app.primaryScreen()
+            area = screen.availableGeometry()
+            bounds = furniture.geometry()
+            gap = max(2, self.pet.scale * 2)
+            right = bounds.right() + 1 + gap
+            left = bounds.left() - self.pet.width() - gap
+            floor = bounds.bottom() + 1 - 40 * self.pet.scale
+            if right + self.pet.width() <= area.right() + 1:
+                target = right
+            elif left >= area.left():
+                target = left
+            else:
+                room_right = area.right() - bounds.right()
+                room_left = bounds.left() - area.left()
+                target = right if room_right >= room_left else left
+            self.pet.direction = 1 if target == right else -1
+            progress = self.pet.tower_wake_progress
+            side = progress * (2 - progress)
+            drop = max(0.0, (progress - .30) / .70)
+            x = round(origin.x() + (target - origin.x()) * side)
+            y = round(origin.y() + (floor - origin.y()) * drop ** 1.65
+                      - self.pet.scale * 2 * sin(pi * drop))
+            self.keep_pet_on_screen(QPoint(x, y), screen)
+            return
+        self.pet.move(origin)
         self.pet.raise_()
 
     def open_screen_capture(self):
@@ -1258,6 +1535,7 @@ class Controller(QObject):
         rightmost = area.right() - width + 1
         x = min(pet.right() + 5, rightmost)
         if (not self.furniture_in_use() and not self.toy_follow.isActive() and not self.ball_timer.isActive()
+                and self.tunnel_trip is None
                 and x <= pet.right() and x - pet.width() - 4 >= area.left()):
             self.pet.move(x - pet.width() - 4, pet.top())
         y = min(max(pet.top() - height + 84, area.top()), area.bottom() - height + 1)
@@ -1269,6 +1547,8 @@ class Controller(QObject):
         if not self.pet.isVisible():
             self.place()
             self.pet.show()
+            if self.notification_notice is None:
+                self.show_notification_notice()
             if self.tower_action.isChecked():
                 self.show_furniture(self.tower, "tower_position")
             if self.wheel_action.isChecked():
@@ -1277,6 +1557,8 @@ class Controller(QObject):
                 self.show_furniture(self.toy, "toy_position")
             if self.ball_action.isChecked():
                 self.show_furniture(self.ball, "ball_position")
+            if self.tunnel_action.isChecked():
+                self.show_tunnel()
             self.record_pet_activity()
         self.pet.raise_()
 
@@ -1303,7 +1585,12 @@ class Controller(QObject):
         self.toy.hide()
         self.stop_ball_play()
         self.ball.hide()
+        self.stop_tunnel_trip()
+        self.tunnel.hide()
         self.pet.hide()
+        if self.notification_current:
+            self.notification_queue.appendleft(self.notification_current)
+        self.close_notification_notice()
         shortcut = "Ctrl+Alt+M 또는 " if self.has_hotkey else ""
         self.tray.showMessage("모루를 숨겼어요", shortcut + "작업 표시줄의 ∧ 안에 있는 모루 아이콘으로 다시 표시할 수 있어요.")
 
@@ -1314,7 +1601,8 @@ class Controller(QObject):
             self.open_chat()
 
     def schedule_random(self):
-        if self.cfg["random_actions"] and not self.furniture_in_use() and not self.toy_follow.isActive() and not self.ball_timer.isActive():
+        if (self.cfg["random_actions"] and not self.furniture_in_use() and not self.toy_follow.isActive()
+                and not self.ball_timer.isActive() and self.tunnel_trip is None):
             self.random_timer.start(ROAM_IDLE_MS)
         else:
             self.random_timer.stop()
@@ -1326,6 +1614,7 @@ class Controller(QObject):
     def can_roam(self):
         return (self.cfg["random_actions"] and self.pet.isVisible() and not self.focus_until and not self.furniture_in_use()
                 and not self.toy_follow.isActive() and not self.ball_timer.isActive() and self.icon_trip is None
+                and self.tunnel_trip is None
                 and not self.chat.isVisible() and not self.menu.isVisible() and not self.tray_menu.isVisible()
                 and self.pet.origin is None and self.pet.landing_tick is None
                 and self.pet.stage == "idle" and not self.pet.action and not self.pet.ghost)
@@ -1392,9 +1681,26 @@ class Controller(QObject):
         self.chat.card("모루", "요청을 취소했다냥")
 
     def submit(self, text, via_voice=False, mode=None):
+        self.stop_tunnel_trip()
         if self.voice_loop.isActive():
             self.pause_voice_loop()
         self.chat.card("나 · 음성" if via_voice else "나", text, user=True)
+        now = datetime.now()
+        query = reminder_query(text)
+        if query is not None:
+            self.answer_reminder_query(query, now.date(), via_voice)
+            return
+        alarm = parse_alarm(text, now)
+        if alarm is not None:
+            if alarm.when is None:
+                message = "시간을 다시 말해 줘냥. “10분 뒤에 확인하라고 알려줘”나 “평일 오후 6시 알람”이라고 해 보라냥."
+            else:
+                self.add_alarm(alarm.when, alarm.message, alarm.repeat)
+                message = f"{alarm_timestamp(alarm.when)}에 알려줄게냥.\n{alarm.message}"
+            self.chat.card("모루 알람", message)
+            if via_voice and not self.chat.isVisible():
+                self.queue_notification("모루 알람", message)
+            return
         mode = mode or self.chat.mode.currentData()
         if mode == "chatgpt":
             self.submit_chatgpt(text)
@@ -1429,9 +1735,11 @@ class Controller(QObject):
         remote = self.chat.mode.currentData() == "chatgpt"
         status = self.chatgpt_status()
         self.chat.chatgpt_hint.setText(status if remote else "PC 안에서 처리")
-        self.chat.input.setPlaceholderText("ChatGPT에 보낼 말" if remote else "파일명 또는 모루 행동 입력")
+        self.chat.input.setPlaceholderText("ChatGPT에 보낼 말" if remote else "파일명, 일정 또는 모루 행동 입력")
 
     def waiting_for_chatgpt(self, text, mode):
+        if self.local_time_request(text):
+            return False
         return "chatgpt" in self.jobs.active and (
             mode == "chatgpt" or parse(text, self.cfg["shortcuts"]).kind == "chat"
         )
@@ -1599,7 +1907,9 @@ class Controller(QObject):
                 mode = self.voice_mode
                 if self.voice_background:
                     self.submit_background_voice(value)
-                elif self.cfg["voice_autosend"] and not self.waiting_for_chatgpt(value, mode):
+                elif self.local_time_request(value) or (
+                    self.cfg["voice_autosend"] and not self.waiting_for_chatgpt(value, mode)
+                ):
                     self.submit(value, via_voice=True, mode=mode)
                 else:
                     self.chat.mode.setCurrentIndex(max(0, self.chat.mode.findData(mode)))
@@ -1831,6 +2141,306 @@ class Controller(QObject):
             self.download_notice.deleteLater()
             self.download_notice = None
 
+    def add_alarm(self, when, message, repeat=""):
+        self.cfg["alarms"][uuid.uuid4().hex] = {
+            "when": when.timestamp(), "text": message, "repeat": repeat,
+        }
+        self.save()
+
+    def scheduled_alarms(self):
+        entries = []
+        for key, alarm in self.cfg["alarms"].items():
+            try:
+                when = datetime.fromtimestamp(alarm["when"])
+                message = alarm["text"]
+                repeat = alarm.get("repeat", "")
+                if isinstance(message, str) and repeat in ("", "daily", "weekdays"):
+                    entries.append((when, key, message, repeat))
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+                continue
+        return sorted(entries)
+
+    def check_alarms(self):
+        if not self.cfg["alarms"]:
+            return
+        now = datetime.now()
+        due = []
+        for when, key, message, repeat in self.scheduled_alarms():
+            if when > now:
+                break
+            due.append(message)
+            if repeat:
+                self.cfg["alarms"][key]["when"] = next_occurrence(when, repeat, now).timestamp()
+            else:
+                del self.cfg["alarms"][key]
+        if due:
+            self.save()
+            self.app.beep()
+        for message in due:
+            self.chat.card("모루 알람", message)
+            self.queue_notification("모루 알람", message, alarm=True)
+        if due:
+            self.alarms_changed()
+
+    def alarms_changed(self):
+        refresh = getattr(self, "alarm_settings_refresh", None)
+        if refresh:
+            refresh()
+
+    def manage_reminders(self):
+        self.record_pet_activity()
+
+        def changed():
+            self.save()
+            self.check_reminders()
+
+        dialog = ReminderDialog(self.pet, self.cfg["reminders"], changed)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def check_reminders(self, now=None):
+        records = self.cfg["reminders"]
+        if not records:
+            return
+        now = now or datetime.now()
+        today = now.date()
+        due = []
+        for key, reminder in read_reminders(records).items():
+            target = reminder.due(now)
+            if target is None:
+                continue
+            records[key] = replace(reminder, sent=(*reminder.sent[-3:], today)).as_record()
+            due.append((target, reminder.title))
+        if not due:
+            return
+        self.save()
+        for target, title in sorted(due):
+            message = f"{countdown(target, today)}   {title}\n{target.year}년 {date_label(target)}"
+            self.chat.card("일정 리마인더", message)
+            self.queue_notification("일정 리마인더", message, alarm=True)
+
+    @staticmethod
+    def local_time_request(text):
+        return reminder_query(text) is not None or parse_alarm(text, datetime.now()) is not None
+
+    def answer_reminder_query(self, query, today, via_voice):
+        rows = matching_reminders(read_reminders(self.cfg["reminders"]), query, today)
+        if rows:
+            message = "\n".join(f"{countdown(target, today)}   {reminder.title} · {target.year}년 {date_label(target)}"
+                                for _, reminder, target in rows[:4])
+        elif query == "오늘":
+            message = "오늘은 등록된 일정이 없다냥."
+        elif query:
+            message = f"‘{query}’ 일정을 못 찾았다냥. 일정 관리에서 이름을 확인해 줘냥."
+        else:
+            message = "다가오는 일정이 없다냥."
+        card = self.chat.card("일정 관리", message)
+        card.addWidget(button("일정 관리 열기", self.manage_reminders))
+        if via_voice:
+            if not self.chat.isVisible():
+                self.queue_notification("일정 관리", message)
+            if self.cfg["speak"] and self.speech and not self.focus_until:
+                if rows:
+                    _, reminder, target = rows[0]
+                    days = (target - today).days
+                    spoken = "오늘이다냥" if days == 0 else f"{abs(days)}일 {'남았다냥' if days > 0 else '지났다냥'}"
+                    self.speech.say(f"{reminder.title}은 {spoken}")
+                else:
+                    self.speech.say(message)
+
+    def app_notifications_received(self, apps, notices):
+        known = self.cfg["notification_names"]
+        if any(known.get(key) != name for key, name in apps.items()):
+            known.update(apps)
+            self.save()
+        refresh = getattr(self, "notification_settings_refresh", None)
+        if refresh:
+            refresh()
+        for key, name, message in notices:
+            if self.cfg["notification_apps"].get(key):
+                self.queue_notification(name, message, app_id=key)
+
+    def queue_notification(self, title, message, *, alarm=False, app_id=""):
+        self.notification_queue.append((title, message, alarm, app_id))
+        if not self.pet.isVisible():
+            if alarm:
+                self.tray.showMessage(title, message)
+            return
+        if self.notification_notice is None:
+            self.show_notification_notice()
+
+    def show_notification_notice(self):
+        while self.notification_queue:
+            title, message, alarm, app_id = self.notification_queue.popleft()
+            if not app_id or (self.cfg["notification_enabled"] and self.cfg["notification_apps"].get(app_id)):
+                break
+        else:
+            return
+        notice = QFrame(objectName="downloadNotice")
+        notice.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
+                              | (Qt.WindowStaysOnTopHint if self.cfg["top"] else Qt.WindowType(0)))
+        notice.setAttribute(Qt.WA_ShowWithoutActivating)
+        notice.setAttribute(Qt.WA_StyledBackground)
+        notice.setFixedWidth(286)
+        notice.setProperty("notificationApp", app_id)
+        layout = QVBoxLayout(notice)
+        header = QHBoxLayout()
+        heading = label(title[:80], "label")
+        heading.setTextFormat(Qt.PlainText)
+        heading.setWordWrap(True)
+        header.addWidget(heading, 1)
+        close = button("×", self.close_notification_notice)
+        close.setAccessibleName("알림 닫기")
+        header.addWidget(close)
+        layout.addLayout(header)
+        body = label(message[:260], "sub")
+        body.setTextFormat(Qt.PlainText)
+        body.setWordWrap(True)
+        layout.addWidget(body)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        if alarm:
+            def snooze():
+                self.add_alarm(datetime.now() + timedelta(minutes=5), message)
+                self.alarms_changed()
+                self.close_notification_notice()
+
+            actions.addWidget(button("5분 뒤 다시", snooze))
+        actions.addWidget(button("확인", self.close_notification_notice))
+        layout.addLayout(actions)
+        self.notification_notice = notice
+        self.notification_current = (title, message, alarm, app_id)
+        notice.adjustSize()
+        self.position_notification_notice()
+        notice.show()
+
+    def position_notification_notice(self):
+        notice = self.notification_notice
+        if notice is None:
+            return
+        pet = self.pet.geometry()
+        screen = self.app.screenAt(pet.center()) or self.app.primaryScreen()
+        area = screen.availableGeometry()
+        x = pet.right() + 8
+        if x + notice.width() > area.right() + 1:
+            x = pet.left() - notice.width() - 8
+        y = pet.top() - notice.height() + 18
+        notice.move(max(area.left(), x), max(area.top(), min(y, area.bottom() + 1 - notice.height())))
+
+    def close_notification_notice(self):
+        if self.notification_notice:
+            self.notification_notice.close()
+            self.notification_notice.deleteLater()
+            self.notification_notice = None
+            self.notification_current = None
+        if self.pet.isVisible():
+            self.show_notification_notice()
+
+    def notification_settings(self, parent):
+        dialog = QDialog(parent)
+        dialog.setWindowTitle("알림 마중 · 모루 알람")
+        dialog.resize(440, 480)
+        layout = QVBoxLayout(dialog)
+        enabled = QCheckBox("다른 앱 알림을 모루 옆에 표시")
+        enabled.setChecked(self.cfg["notification_enabled"])
+        layout.addWidget(enabled)
+        status = label("", "sub")
+        status.setWordWrap(True)
+        layout.addWidget(status)
+        permission = button("Windows 알림 접근 허용", self.notification_bridge.request_access)
+        layout.addWidget(permission)
+        apps = QListWidget(objectName="notificationApps")
+        apps.setAccessibleName("알림을 받을 앱")
+        layout.addWidget(apps)
+        hint = label("“모루야, 10분 뒤에 빨래 꺼내라고 알려줘” 또는 “평일 오후 6시 알람 맞춰줘”", "sub")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        alarms = QListWidget(objectName="scheduledAlarms")
+        alarms.setAccessibleName("예약된 모루 알람")
+        layout.addWidget(alarms)
+        actions = QHBoxLayout()
+
+        def remove_alarm():
+            item = alarms.currentItem()
+            if item and self.cfg["alarms"].pop(item.data(Qt.UserRole), None):
+                self.save()
+                refresh_alarms()
+
+        delete = button("선택한 알람 취소", remove_alarm)
+        actions.addWidget(delete)
+        actions.addStretch()
+        actions.addWidget(button("닫기", dialog.accept))
+        layout.addLayout(actions)
+        alarms.currentItemChanged.connect(lambda item, _old: delete.setEnabled(item is not None))
+
+        def refresh_alarms():
+            alarms.clear()
+            for when, key, message, repeat in self.scheduled_alarms():
+                series = {"daily": " · 매일", "weekdays": " · 평일"}.get(repeat, "")
+                item = QListWidgetItem(f"{alarm_timestamp(when)}{series} · {message}", alarms)
+                item.setData(Qt.UserRole, key)
+            delete.setEnabled(False)
+
+        def refresh_apps():
+            names = self.cfg["notification_names"]
+            existing = {apps.item(row).data(Qt.UserRole) for row in range(apps.count())}
+            previous = apps.blockSignals(True)
+            for key in sorted(names.keys() - existing, key=lambda item: str(names[item]).casefold()):
+                item = QListWidgetItem(str(names[key]), apps)
+                item.setData(Qt.UserRole, key)
+                item.setToolTip(key)
+                item.setCheckState(Qt.Checked if self.cfg["notification_apps"].get(key) else Qt.Unchecked)
+            apps.blockSignals(previous)
+            apps.setEnabled(enabled.isChecked())
+            state = self.notification_bridge.status
+            permission.setVisible(enabled.isChecked() and state in ("needed", "denied", "allowed"))
+            permission.setText("Windows 알림 권한 설정 열기" if state in ("denied", "allowed") else "Windows 알림 접근 허용")
+            status.setText({
+                "off": "알림을 켜면 이곳에서 받을 앱을 고를 수 있어요.",
+                "missing": "다른 앱 알림을 받으려면 모루 알림 마중 Windows 구성 요소를 설치해 주세요.",
+                "starting": "Windows 알림에 연결하는 중이에요.",
+                "needed": "Windows에서 모루의 알림 접근을 허용해 주세요.",
+                "denied": "Windows 권한 설정에서 모루 알림 마중을 허용해 주세요.",
+                "allowed": "받을 앱을 체크해 주세요. Windows에 알림을 보낸 앱이 여기에 나타나요.",
+                "error": "Windows 알림에 연결하지 못했어요. 알림 마중을 껐다 다시 켜 보세요.",
+            }.get(state, ""))
+
+        def update_bridge():
+            self.save()
+            self.notification_bridge.configure(self.cfg["notification_enabled"], self.cfg["notification_apps"])
+            self.notification_queue = deque(
+                item for item in self.notification_queue
+                if not item[3] or (enabled.isChecked() and self.cfg["notification_apps"].get(item[3]))
+            )
+            notice = self.notification_notice
+            if notice:
+                app_id = notice.property("notificationApp")
+                if app_id and (not enabled.isChecked() or not self.cfg["notification_apps"].get(app_id)):
+                    self.close_notification_notice()
+            refresh_apps()
+
+        def choose_app(item):
+            self.cfg["notification_apps"][item.data(Qt.UserRole)] = item.checkState() == Qt.Checked
+            update_bridge()
+
+        def toggle(value):
+            self.cfg["notification_enabled"] = value
+            update_bridge()
+
+        apps.itemChanged.connect(choose_app)
+        enabled.toggled.connect(toggle)
+        self.notification_settings_refresh = refresh_apps
+        self.alarm_settings_refresh = refresh_alarms
+        self.notification_bridge.status_changed.connect(refresh_apps)
+        refresh_apps()
+        refresh_alarms()
+        try:
+            dialog.exec()
+        finally:
+            self.notification_bridge.status_changed.disconnect(refresh_apps)
+            self.notification_settings_refresh = None
+            self.alarm_settings_refresh = None
+
     def open_folder(self, path):
         try:
             if not path.exists():
@@ -1960,6 +2570,8 @@ class Controller(QObject):
             self.end_voice()
 
     def eventFilter(self, target, event):
+        if target is self.pet and event.type() == QEvent.Move:
+            self.position_notification_notice()
         kind = event.type()
         if self.voice_key_target is not None:
             if kind == QEvent.WindowDeactivate and target is self.chat:
@@ -2004,6 +2616,9 @@ class Controller(QObject):
             direct = (normalized in ACTIONS or re.search(
                 r"(?:해(?:\s*(?:줘|주세요|줄래))?|걸어|달려|앉아|춤춰|놀자|자자|읽어|잡아)$", normalized
             ))
+            if addressed and self.local_time_request(text):
+                self.submit(text, via_voice=True, mode="local")
+                return
             if request.kind not in ("action", "greet") or not (addressed or direct):
                 return
         self.submit(text, via_voice=True, mode="local")
@@ -2294,6 +2909,7 @@ class Controller(QObject):
     def play_dropped_files(self, paths, point):
         for path in paths:
             if path.is_file():
+                self.stop_tunnel_trip()
                 self.record_pet_activity()
                 self.jobs.cancel("icon")
                 self.pet.attach_file(self.icon_provider.icon(QFileInfo(str(path))), path.name, point)
@@ -2335,6 +2951,7 @@ class Controller(QObject):
             self.cfg.update(date=today, snacks=0, plays=0)
 
     def settings(self):
+        self.stop_tunnel_trip()
         self.record_pet_activity()
         was_listening = self.voice_loop.isActive()
         previous_capture = self.cfg["voice_capture"]
@@ -2497,6 +3114,7 @@ class Controller(QObject):
         more_form.addRow(button("대화 단축어", edit_shortcuts))
         add_check(more_form, "download_alerts", "다운로드 마중")
         checks["download_alerts"].setToolTip("Windows 다운로드 폴더에 새 파일이 생기면 알려줘요.")
+        more_form.addRow(button("알림 마중 · 모루 알람", lambda: self.notification_settings(dialog)))
         layout.addWidget(more)
         controls = QHBoxLayout()
         controls.addStretch(1)
@@ -2533,6 +3151,11 @@ class Controller(QObject):
             if shown:
                 self.position_furniture(furniture, position)
                 furniture.show()
+        tunnel_shown, tunnel_position = self.tunnel.isVisible(), self.tunnel.pos()
+        self.tunnel.configure(self.pet.scale, self.cfg["top"])
+        if tunnel_shown:
+            self.position_tunnel(tunnel_position)
+            self.tunnel.show()
         in_use = self.furniture_in_use()
         if in_use:
             self.align_pet_to_furniture(in_use)
@@ -2717,6 +3340,7 @@ class Controller(QObject):
         duration_seconds = hours * 3600 + minutes * 60 + seconds
         self.cfg["focus_seconds"] = duration_seconds
         self.save()
+        self.stop_tunnel_trip()
         self.record_pet_activity()
         self.focus_until = time.monotonic() + duration_seconds
         self.pet.set_stage("idle")
