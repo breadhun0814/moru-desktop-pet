@@ -194,12 +194,14 @@ def retrieve(state):
 def pet_reply(state):
     command = state["command"]
     if command.kind == "greet":
-        return {"result": Result("pet", "안녕, 모루야. 찾을 파일이 있으면 말해 줘.", actions=(36,))}
+        return {"result": Result("pet", "안녕! 나 모루야. 필요한 게 있으면 편하게 말해 줘.", actions=(36,))}
     if command.kind == "chat":
         return {"result": Result("pet", "여기 있어. 찾을 파일이나 하고 싶은 놀이를 말해 줘.", actions=(36,))}
-    message = "좋아, 보여 줄게."
+    message = "좋아! 바로 해 볼게."
     if 38 in command.actions:
         message = "고생했어. 잠깐 쉬어도 괜찮아. 옆에 있을게."
+    elif command.actions == (3,):
+        message = "좋아! 하나, 둘… 폴짝 뛴다냥"
     return {"result": Result("pet", message, actions=command.actions)}
 
 

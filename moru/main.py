@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import json
-from math import ceil
+from math import ceil, hypot
 import os
 import random
 import re
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
+from .cat_tower import CatTeaser, CatTower, CatWheel
 from .chatgpt import ChatGPTError, Subscription
 from .dialogue import ACTIONS, Command, Result, build_graph, cat_speech, invoke, parse, pet_reply
 from .library import Cancelled, check, local_drives, personal_folders, scan, system_search_exclusions
@@ -45,7 +46,7 @@ SPEECH_STYLES = {
     "plain": ("Windows · 기본", 0.0),
     "calm": ("Windows · 차분하게", -0.06),
 }
-SPEECH_SAMPLE = "안녕, 나는 모루다냥! 오늘도 네 옆에 있을게냥."
+SPEECH_SAMPLE = "안녕! 나 모루야. 오늘도 옆에 있을게냥.\n\n뭐부터 해 볼까?"
 VOICE_CAPTURE_MODES = {"push": "눌러서 말하기", "continuous": "계속 말하기"}
 STYLE = """
 QDialog { background: #f7f6fb; color: #29253a; }
@@ -74,7 +75,11 @@ QPushButton:hover { background: #e5dcf4; }
 QPushButton:disabled { color: #867d95; background: #f0edf3; }
 QPushButton#send, QPushButton#choose { background: #664da0; color: white; font-weight: 700; }
 QPushButton#send:hover, QPushButton#choose:hover { background: #513685; }
+QPushButton#choose { padding: 2px 7px; font-size: 9pt; border-radius: 5px; }
 QPushButton#choose:disabled { background: #d9d0e8; color: #6d6080; }
+QFrame#fileResult { background: #ffffff; border-bottom: 1px solid #dcd2e9; }
+QFrame#fileResult[alternate="true"] { background: #f8f4fc; }
+QLabel#fileResultRank { color: #65557e; font-size: 9pt; }
 QMenu { background: #fbf9ff; border: 1px solid #d7cee8; padding: 4px; }
 QMenu::item { padding: 7px 24px 7px 12px; }
 QMenu::item:selected { background: #e9ddfa; }
@@ -90,6 +95,22 @@ def label(text, name="", selectable=False):
     if selectable:
         widget.setTextInteractionFlags(Qt.TextSelectableByMouse)
     return widget
+
+
+class FileNameLabel(QLabel):
+    def __init__(self, name):
+        super().__init__()
+        self.filename = name
+        self.setObjectName("searchFileName")
+        self.setTextFormat(Qt.PlainText)
+        self.setText(name)
+        self.setToolTip(name)
+        self.setAccessibleName(name)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+    def resizeEvent(self, event):
+        self.setText(self.fontMetrics().elidedText(self.filename, Qt.ElideMiddle, self.contentsRect().width()))
+        super().resizeEvent(event)
 
 
 def button(text, callback, name=""):
@@ -386,6 +407,17 @@ class Controller(QObject):
         self.jobs.result.connect(self.on_job)
         self.jobs.progress.connect(self.on_progress)
         self.pet = Pet(self.cfg["size"], self.cfg["top"])
+        self.tower = CatTower(self.pet.scale, self.cfg["top"])
+        self.wheel = CatWheel(self.pet.scale, self.cfg["top"])
+        self.toy = CatTeaser(self.pet.scale, self.cfg["top"])
+        self.toy_follow = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.follow_toy)
+        self.toy.drag_requested.connect(self.move_toy)
+        self.toy.drag_finished.connect(self.release_toy)
+        for furniture, key in ((self.tower, "tower_position"), (self.wheel, "wheel_position")):
+            furniture.drag_requested.connect(lambda position, cursor, item=furniture: self.move_furniture(item, position, cursor))
+            furniture.drag_finished.connect(lambda item=furniture, name=key: self.remember_furniture_position(item, name))
+        self.pet.drag_started.connect(self.stop_wheel)
+        self.pet.drag_started.connect(self.stop_toy_chase)
         self.chat = Chat(self)
         self.refresh_chatgpt_hint()
         self.chat.submitted.connect(self.submit)
@@ -409,7 +441,7 @@ class Controller(QObject):
         self.tray_menu.addAction("모루 다시 표시", self.show_pet)
         self.tray_menu.addAction("대화하기", self.open_chat)
         self.tray_menu.addAction("모루 숨기기", self.hide_pet)
-        self.tray_menu.addAction(self.voice_action)
+        self.voice_action = self.tray_menu.addAction("음성 설정", self.voice_menu_clicked)
         self.tray_menu.addSeparator()
         self.tray_menu.addAction("종료", self.app.quit)
         self.tray.setContextMenu(self.tray_menu)
@@ -441,7 +473,8 @@ class Controller(QObject):
                         focus_seconds=1500,
                         chatgpt_host="", chatgpt_models={},
                         speak=False, date="", snacks=0, plays=0, mood=70, fullness=70, hat=False, reward_day="",
-                        shortcuts={}, diary="", remember=False, position=[])
+                        shortcuts={}, diary="", remember=False, position=[], tower_position=[], wheel_position=[],
+                        toy_position=[])
         try:
             data = json.loads(self.config_file.read_text(encoding="utf-8"))
             defaults.update({key: value for key, value in data.items()
@@ -453,7 +486,7 @@ class Controller(QObject):
                 defaults["speak_style"] = "natural"
         except (OSError, ValueError, AttributeError):
             pass
-        defaults["size"] = min(6, max(3, defaults["size"]))
+        defaults["size"] = min(6, max(2, defaults["size"]))
         if defaults["voice_capture"] not in VOICE_CAPTURE_MODES:
             defaults["voice_capture"] = "push"
         return defaults
@@ -468,19 +501,30 @@ class Controller(QObject):
             self.chat.card("설정 저장 실패", str(exc))
 
     def remember_position(self, point):
-        self.cfg["position"] = [point.x(), point.y()]
-        self.save()
+        if not self.pet.tower_rest and not self.pet.wheel_running:
+            self.cfg["position"] = [point.x(), point.y()]
+            self.save()
+            self.schedule_random()
         if self.chat.isVisible():
             self.position_chat()
 
     def place(self):
-        box = self.app.primaryScreen().availableGeometry()
+        screen = self.app.primaryScreen()
+        box = screen.availableGeometry()
         point = box.bottomRight() - QPoint(self.pet.width() + 48, self.pet.height() + 38)
         if len(self.cfg["position"]) == 2 and all(isinstance(x, int) for x in self.cfg["position"]):
             saved = QPoint(*self.cfg["position"])
-            if self.app.screenAt(saved + QPoint(self.pet.width() // 2, self.pet.height() // 2)):
+            saved_screen = self.app.screenAt(saved)
+            if saved_screen is not None:
                 point = saved
-        self.pet.move(point)
+                screen = saved_screen
+        self.keep_pet_on_screen(point, screen)
+
+    def keep_pet_on_screen(self, point, screen):
+        area = screen.availableGeometry()
+        x = max(area.left(), min(point.x(), area.right() - self.pet.width() + 1))
+        y = max(area.top(), min(point.y(), area.bottom() - self.pet.height() + 1))
+        self.pet.move(x, y)
 
     def pet_icon(self):
         from PySide6.QtGui import QPixmap
@@ -496,8 +540,18 @@ class Controller(QObject):
         menu.setObjectName("petMenu")
         menu.addAction("대화하기", self.open_chat)
         menu.addAction("화면 캡처", self.open_screen_capture)
+        playground = QMenu("놀이터", menu)
+        menu.addMenu(playground)
+        self.tower_action = playground.addAction("캣타워")
+        self.tower_action.setCheckable(True)
+        self.tower_action.toggled.connect(self.toggle_tower)
+        self.wheel_action = playground.addAction("캣휠")
+        self.wheel_action.setCheckable(True)
+        self.wheel_action.toggled.connect(self.toggle_wheel)
+        self.toy_action = playground.addAction("깃털 장난감")
+        self.toy_action.setCheckable(True)
+        self.toy_action.toggled.connect(self.toggle_toy)
         menu.addAction("설정", self.settings)
-        self.voice_action = menu.addAction("음성 설정", self.voice_menu_clicked)
         actions = QMenu("행동", menu)
         menu.addMenu(actions)
         for start in range(0, 40, 5):
@@ -509,7 +563,6 @@ class Controller(QObject):
                 item.triggered.connect(lambda checked=False, action=action: self.perform((action,)))
         menu.addAction("돌보기 · 일일 미션", self.care)
         self.focus_action = menu.addAction("집중 타이머", self.focus)
-        menu.addAction("모루 일기", self.diary)
         if self.demo_icons:
             menu.addAction("데모 아이콘으로 장난", self.demo)
         menu.addSeparator()
@@ -519,6 +572,149 @@ class Controller(QObject):
 
     def open_menu(self, point):
         self.menu.popup(point)
+
+    def position_furniture(self, furniture, position=None, screen=None):
+        anchor = self.pet.geometry().center() if position is None else position
+        screen = screen or self.app.screenAt(anchor) or self.app.primaryScreen()
+        area = screen.availableGeometry()
+        if position is None:
+            gap = self.pet.scale * 5
+            x = self.pet.geometry().right() + gap
+            if x + furniture.width() > area.right():
+                x = self.pet.x() - gap - furniture.width()
+            other = self.tower if furniture is self.wheel else self.wheel
+            y = max(self.pet.geometry().bottom(), area.bottom() - 16) - furniture.height()
+            if other.isVisible() and other.geometry().intersects(QRect(x, y, furniture.width(), furniture.height())):
+                x = other.x() - gap - furniture.width() if x >= self.pet.x() else other.geometry().right() + gap
+            position = QPoint(x, y)
+        x = max(area.left(), min(position.x(), area.right() - furniture.width() + 1))
+        bottom = area.bottom() - furniture.height() + 1
+        clearance = max(0, 40 - furniture.SEAT_Y) * self.pet.scale
+        top = min(bottom, area.top() + clearance)
+        y = max(area.top(), top, min(position.y(), bottom))
+        furniture.move(x, y)
+
+    def show_furniture(self, furniture, key):
+        saved = self.cfg[key]
+        position = None
+        if len(saved) == 2 and all(type(value) is int for value in saved):
+            candidate = QPoint(*saved)
+            if self.app.screenAt(candidate):
+                position = candidate
+        self.position_furniture(furniture, position)
+        furniture.show()
+        self.pet.raise_()
+
+    def move_furniture(self, furniture, position, cursor):
+        self.position_furniture(furniture, position, self.app.screenAt(cursor))
+        if self.furniture_in_use() is furniture:
+            self.align_pet_to_furniture(furniture)
+            if self.chat.isVisible():
+                self.position_chat()
+
+    def remember_furniture_position(self, furniture, key):
+        self.cfg[key] = [furniture.x(), furniture.y()]
+        self.save()
+
+    def toggle_tower(self, shown):
+        self.record_pet_activity()
+        if shown:
+            self.show_furniture(self.tower, "tower_position")
+        else:
+            self.tower.hide()
+            if self.pet.tower_rest:
+                self.pet.set_tower_rest(False)
+                self.place()
+                if self.chat.isVisible():
+                    self.position_chat()
+                self.schedule_random()
+
+    def toggle_wheel(self, shown):
+        self.record_pet_activity()
+        if shown:
+            self.show_furniture(self.wheel, "wheel_position")
+        else:
+            self.wheel.hide()
+            if self.pet.wheel_running:
+                self.stop_wheel()
+                self.place()
+                if self.chat.isVisible():
+                    self.position_chat()
+                self.schedule_random()
+
+    def stop_wheel(self):
+        if self.pet.wheel_running:
+            self.pet.wheel_running = False
+            self.wheel.set_running(False)
+            self.pet.update()
+
+    def toggle_toy(self, shown):
+        if shown:
+            self.record_pet_activity()
+            self.show_furniture(self.toy, "toy_position")
+        else:
+            self.stop_toy_chase()
+            self.toy.hide()
+
+    def move_toy(self, position, cursor):
+        self.position_furniture(self.toy, position, self.app.screenAt(cursor))
+        if not self.toy_follow.isActive():
+            self.stop_wheel()
+            self.pet.set_tower_rest(False)
+            self.jobs.cancel("icon")
+            self.jobs.cancel("delivery")
+            self.pet.clear_icon()
+            self.pet.play(())
+            self.pet.set_stage("idle")
+            self.pet.landing_tick = None
+            self.toy_follow.start()
+            self.record_pet_activity()
+    def follow_toy(self):
+        lure = self.toy.lure()
+        delta = lure - self.pet.geometry().center()
+        distance = hypot(delta.x(), delta.y())
+        gap = self.pet.scale * 14
+        if distance <= gap + 1:
+            self.pet.toy_moving = False
+            self.pet.update()
+            return
+        if abs(delta.x()) > self.pet.scale:
+            self.pet.direction = 1 if delta.x() > 0 else -1
+        fraction = min((distance - gap) * .22, self.pet.scale * 2.4) / distance
+        next_position = self.pet.pos() + QPoint(round(delta.x() * fraction), round(delta.y() * fraction))
+        target_screen = self.app.screenAt(lure)
+        screen = self.app.screenAt(self.pet.geometry().center()) or target_screen or self.app.primaryScreen()
+        bounds = screen.availableGeometry()
+        if target_screen is None or target_screen == screen:
+            next_position.setX(max(bounds.left(), min(next_position.x(), bounds.right() - self.pet.width() + 1)))
+            next_position.setY(max(bounds.top(), min(next_position.y(), bounds.bottom() - self.pet.height() + 1)))
+        self.pet.toy_moving = next_position != self.pet.pos()
+        self.pet.move(next_position)
+        self.pet.update()
+        if self.chat.isVisible():
+            self.position_chat()
+
+    def stop_toy_chase(self):
+        if self.toy_follow.isActive():
+            self.toy_follow.stop()
+            self.pet.toy_moving = False
+            self.pet.update()
+            self.schedule_random()
+
+    def release_toy(self):
+        self.stop_toy_chase()
+        self.remember_furniture_position(self.toy, "toy_position")
+
+    def furniture_in_use(self):
+        if self.pet.wheel_running:
+            return self.wheel
+        if self.pet.tower_rest:
+            return self.tower
+        return None
+
+    def align_pet_to_furniture(self, furniture):
+        self.pet.move(furniture.perch() - QPoint(self.pet.width() // 2, 40 * self.pet.scale))
+        self.pet.raise_()
 
     def open_screen_capture(self):
         self.record_pet_activity()
@@ -548,7 +744,8 @@ class Controller(QObject):
         height = min(CHAT_HEIGHT, area.height())
         rightmost = area.right() - width + 1
         x = min(pet.right() + 5, rightmost)
-        if x <= pet.right() and x - pet.width() - 4 >= area.left():
+        if (not self.furniture_in_use() and not self.toy_follow.isActive()
+                and x <= pet.right() and x - pet.width() - 4 >= area.left()):
             self.pet.move(x - pet.width() - 4, pet.top())
         y = min(max(pet.top() - height + 84, area.top()), area.bottom() - height + 1)
         self.chat.setGeometry(x, y, width, height)
@@ -559,6 +756,12 @@ class Controller(QObject):
         if not self.pet.isVisible():
             self.place()
             self.pet.show()
+            if self.tower_action.isChecked():
+                self.show_furniture(self.tower, "tower_position")
+            if self.wheel_action.isChecked():
+                self.show_furniture(self.wheel, "wheel_position")
+            if self.toy_action.isChecked():
+                self.show_furniture(self.toy, "toy_position")
             self.record_pet_activity()
         self.pet.raise_()
 
@@ -574,6 +777,12 @@ class Controller(QObject):
             self.pet.play(())
         self.jobs.cancel("icon")
         self.jobs.cancel("delivery")
+        self.pet.set_tower_rest(False)
+        self.tower.hide()
+        self.stop_wheel()
+        self.wheel.hide()
+        self.stop_toy_chase()
+        self.toy.hide()
         self.pet.hide()
         shortcut = "Ctrl+Alt+M 또는 " if self.has_hotkey else ""
         self.tray.showMessage("모루를 숨겼어요", shortcut + "작업 표시줄의 ∧ 안에 있는 모루 아이콘으로 다시 표시할 수 있어요.")
@@ -585,7 +794,7 @@ class Controller(QObject):
             self.open_chat()
 
     def schedule_random(self):
-        if self.cfg["random_actions"]:
+        if self.cfg["random_actions"] and not self.furniture_in_use() and not self.toy_follow.isActive():
             self.random_timer.start(ROAM_IDLE_MS)
         else:
             self.random_timer.stop()
@@ -595,7 +804,8 @@ class Controller(QObject):
         self.schedule_random()
 
     def can_roam(self):
-        return (self.cfg["random_actions"] and self.pet.isVisible() and not self.focus_until
+        return (self.cfg["random_actions"] and self.pet.isVisible() and not self.focus_until and not self.furniture_in_use()
+                and not self.toy_follow.isActive()
                 and not self.chat.isVisible() and not self.menu.isVisible() and not self.tray_menu.isVisible()
                 and self.pet.origin is None and self.pet.landing_tick is None
                 and self.pet.stage == "idle" and not self.pet.action and not self.pet.ghost)
@@ -924,25 +1134,34 @@ class Controller(QObject):
         if kind == "copied":
             QTimer.singleShot(500, lambda: self.drop_copy_prop(result.path) if self.pet.stage == "copied" else None)
         message = result.message if kind == "chatgpt" else cat_speech(result.message)
-        card = self.chat.card({"choice": "파일명 검색 결과", "copied": "복사 완료", "selected": "선택한 파일",
+        card = self.chat.card({"choice": f"파일명 검색 결과 · {len(result.candidates)}개", "copied": "복사 완료", "selected": "선택한 파일",
                               "evidence": "문서 근거 검색", "error": "파일 작업 실패", "path": "경로 안내"
-                              }.get(kind, "모루"), message, show_top=bool(result.candidates))
+                              }.get(kind, "모루"), "" if result.candidates else message, show_top=bool(result.candidates))
         if notice:
             card.addWidget(label(notice, "status", selectable=True))
         if result.candidates:
             self.pending = self.latest_command
-            for item in result.candidates:
+            results = QVBoxLayout()
+            results.setSpacing(0)
+            for rank, item in enumerate(result.candidates, 1):
                 doc = item.doc
-                row = QFrame(objectName="card")
-                details = QVBoxLayout(row)
-                tag = " · 예제" if doc.path.is_relative_to(EXAMPLES) else ""
-                details.addWidget(label(doc.path.name + tag, "label"))
-                details.addWidget(label(str(doc.path.parent), "sub", selectable=True))
+                row = QFrame(objectName="fileResult")
+                row.setProperty("alternate", rank % 2 == 0)
+                details = QHBoxLayout(row)
+                details.setContentsMargins(2, 1, 1, 1)
+                details.setSpacing(8)
+                number = QLabel(f"{rank}.", objectName="fileResultRank")
+                number.setFixedWidth(23)
+                number.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                details.addWidget(number)
+                details.addWidget(FileNameLabel(doc.path.name), 1)
                 choose = button("선택", lambda checked=False, doc=doc, cmd=self.pending: self.select(doc, cmd), "choose")
-                choose.setAccessibleName(f"{doc.path.name} 선택")
-                details.addWidget(choose, 0, Qt.AlignLeft)
+                choose.setAccessibleName(f"{rank}번 {doc.path.name} 선택")
+                choose.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+                details.addWidget(choose)
                 self.choices.append(choose)
-                card.addWidget(row)
+                results.addWidget(row)
+            card.addLayout(results)
             self.chat.stop.setEnabled(True)
         for passage in result.passages:
             card.addWidget(label(f"{result.doc.path.name} · {passage.position}", "label"))
@@ -1426,7 +1645,21 @@ class Controller(QObject):
         return QCursor.pos(), physical
 
     def drop(self, point):
-        if os.name != "nt" or self.focus_until:
+        feet = self.pet.pos() + QPoint(self.pet.width() // 2, 40 * self.pet.scale)
+        for furniture in (self.wheel, self.tower):
+            if furniture.isVisible() and furniture.accepts(point, feet):
+                self.jobs.cancel("icon")
+                self.jobs.cancel("delivery")
+                self.pet.clear_icon()
+                self.pet.play(())
+                self.pet.set_stage("idle")
+                self.pet.set_tower_rest(furniture is self.tower)
+                self.pet.wheel_running = furniture is self.wheel
+                self.wheel.set_running(self.pet.wheel_running)
+                self.align_pet_to_furniture(furniture)
+                self.schedule_random()
+                return
+        if os.name != "nt" or self.focus_until or self.pet.ghost:
             return
         _, physical = self.cursor_pair()
         if physical is None:
@@ -1450,6 +1683,12 @@ class Controller(QObject):
         self.pet.attach_icon(self.icon_provider.icon(QFileIconProvider.File), "데모 문서", self.pet.geometry())
 
     def perform(self, actions):
+        self.stop_toy_chase()
+        if self.pet.wheel_running:
+            self.stop_wheel()
+            self.place()
+            if self.chat.isVisible():
+                self.position_chat()
         self.record_pet_activity()
         self.daily()
         if 9 in actions:
@@ -1499,6 +1738,7 @@ class Controller(QObject):
         self.record_pet_activity()
         was_listening = self.voice_loop.isActive()
         previous_capture = self.cfg["voice_capture"]
+        listen_request = None
         self.stop_voice_session()
         dialog = QDialog(self.chat)
         dialog.setWindowTitle("모루 설정")
@@ -1518,11 +1758,11 @@ class Controller(QObject):
         pet_form = QFormLayout(pet)
         add_check(pet_form, "top", "다른 창 위에 모루 표시")
         add_check(pet_form, "random_actions", "30초 동안 쉬면 산책과 무작위 행동")
-        size = QComboBox()
-        for scale, title in ((3, "작게"), (4, "보통"), (5, "크게"), (6, "아주 크게")):
+        size = QComboBox(objectName="petSize")
+        for scale, title in ((2, "아주 작게"), (3, "작게"), (4, "보통"), (5, "크게"), (6, "아주 크게")):
             size.addItem(title, scale)
         size.setCurrentIndex(size.findData(self.cfg["size"]))
-        pet_form.addRow("크기", size)
+        pet_form.addRow("모루 크기", size)
         layout.addWidget(pet)
 
         conversation = QGroupBox("대화와 소리")
@@ -1535,7 +1775,21 @@ class Controller(QObject):
         capture_hint = label("", "sub")
         capture_hint.setWordWrap(True)
 
+        def change_listening():
+            nonlocal listen_request
+            if not was_listening and self.voice is None:
+                self.voice_settings(dialog)
+                if self.voice is None:
+                    capture_hint.setText("마이크와 음성 인식 팩을 준비하면 계속 말하기를 시작할 수 있어요.")
+                    return
+            listen_request = not was_listening
+            dialog.accept()
+
+        listen_button = button("듣기 중지" if was_listening else "듣기 시작", change_listening, "settingsListen")
+        conversation_form.addRow(listen_button)
+
         def update_capture_hint():
+            listen_button.setVisible(capture.currentData() == "continuous")
             capture_hint.setText(
                 "대화창을 닫아도 “모루야, 점프해줘”처럼 말할 수 있어요. 캐릭터 우클릭 메뉴에서 끌 수 있어요."
                 if capture.currentData() == "continuous" else
@@ -1628,7 +1882,6 @@ class Controller(QObject):
         more = QGroupBox("기타")
         more_form = QFormLayout(more)
         add_check(more_form, "examples", "파일 검색에 예제 파일 포함")
-        add_check(more_form, "remember", "모루 일기 저장")
         shortcuts = dict(self.cfg["shortcuts"])
 
         def edit_shortcuts():
@@ -1662,17 +1915,28 @@ class Controller(QObject):
         self.cfg.update(size=size.currentData(), volume=volume.value(), speak_rate=rate.value(),
                         speak_style=voice_style.currentData(), voice_capture=capture.currentData(),
                         shortcuts=shortcuts)
-        if not self.cfg["remember"]:
-            self.cfg["diary"] = ""
         if reindex and not self.cfg["examples"] and self.current and self.current.path.is_relative_to(EXAMPLES):
             self.set_current(None)
         self.save()
         self.record_pet_activity()
+        screen = self.app.screenAt(self.pet.geometry().center()) or self.app.primaryScreen()
         self.pet.apply_window(self.cfg["size"], self.cfg["top"])
+        for furniture in (self.tower, self.wheel, self.toy):
+            shown, position = furniture.isVisible(), furniture.pos()
+            furniture.configure(self.pet.scale, self.cfg["top"])
+            if shown:
+                self.position_furniture(furniture, position)
+                furniture.show()
+        in_use = self.furniture_in_use()
+        if in_use:
+            self.align_pet_to_furniture(in_use)
+        else:
+            self.keep_pet_on_screen(self.pet.pos(), screen)
         if self.chat.isVisible():
             self.position_chat()
         self.configure_voice()
-        if self.cfg["voice_capture"] == "continuous" and (was_listening or previous_capture != "continuous"):
+        should_listen = listen_request if listen_request is not None else was_listening or previous_capture != "continuous"
+        if self.cfg["voice_capture"] == "continuous" and should_listen:
             self.enable_voice_loop()
         if reindex:
             self.jobs.cancel("index")
@@ -1883,13 +2147,6 @@ class Controller(QObject):
         self.chat.focus_clock.setText(clock)
         self.chat.focus_clock.show()
         self.focus_action.setText(clock)
-
-    def diary(self):
-        value, accepted = QInputDialog.getMultiLineText(self.chat, "모루 일기", "오늘 기억하고 싶은 일", self.cfg["diary"])
-        if accepted:
-            self.cfg["diary"] = value
-            if self.cfg["remember"]:
-                self.save()
 
 def main():
     app = QApplication(sys.argv)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -28,6 +29,35 @@ FILES = {
 }
 PACK_SIZE = sum(size for size, _ in FILES.values())
 _synthesis_lock = Lock()
+
+
+def spoken_text(text):
+    """Keep the words and pauses of a chat reply without its display markup."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"(?ms)^[ \t]*(?:```|~~~)[^\n]*\n.*?(?:^[ \t]*(?:```|~~~)[ \t]*$|\Z)", "", text)
+    text = re.sub(r"!?\[([^\[\]\n]+)\]\((?:https?://|mailto:)[^\s)]+\)", r"\1", text)
+    text = re.sub(r"(?<!\w)(\*\*|__|\*|_|\~\~)(?=\S)([^\n]+?)(?<=\S)\1(?!\w)", r"\2", text)
+    text = re.sub(r"`([^`\n]+)`", r"\1", text)
+    paragraphs = []
+    lines = []
+    for line in text.splitlines():
+        line = line.strip()
+        if re.fullmatch(r"([-*_])(?:[ \t]*\1){2,}", line):
+            line = ""
+        marker = re.match(r"^(?:#{1,6}|>|[-+*]|\d+[.)])\s+", line)
+        if (not line or marker) and lines:
+            paragraphs.append(" ".join(lines))
+            lines.clear()
+        if marker:
+            line = line[marker.end():]
+            if re.search(r"[.!?。？！…]$", line) is None:
+                line += "."
+            paragraphs.append(line)
+        elif line:
+            lines.append(line)
+    if lines:
+        paragraphs.append(" ".join(lines))
+    return "\n\n".join(paragraphs)
 
 
 def pack_ready(model):
@@ -75,7 +105,7 @@ def synthesize(model, text, speed, cancel):
         tts, style = load_model(model)
         check(cancel)
         audio, _ = tts.synthesize(text, voice_style=style, lang="ko", speed=speed,
-                                  total_steps=8, silence_duration=0.22)
+                                  total_steps=8, silence_duration=0.30)
         check(cancel)
         return audio.flatten().astype("float32", copy=False), tts.sample_rate
 
@@ -107,7 +137,9 @@ class NaturalSpeech(QObject):
         self.speed = max(.75, min(1.3, .98 + rate / 150))
 
     def say(self, text):
-        self.jobs.start("speech-play", lambda cancel: speak(self.model, text, self.speed, self.volume, cancel))
+        text = spoken_text(text)
+        if text:
+            self.jobs.start("speech-play", lambda cancel: speak(self.model, text, self.speed, self.volume, cancel))
 
     def stop(self):
         self.jobs.cancel("speech-play")

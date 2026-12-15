@@ -55,6 +55,7 @@ class Pet(QWidget):
     moved = Signal(QPoint)
     files_dropped = Signal(object, QPoint)
     interacted = Signal()
+    drag_started = Signal()
     walk_finished = Signal()
     auto_motion_finished = Signal()
 
@@ -66,6 +67,11 @@ class Pet(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAcceptDrops(True)
         self.microphone_state = ""
+        self.tower_rest = ""
+        self.wheel_running = False
+        self.toy_moving = False
+        self.tower_sleep = QTimer(self, interval=2800, singleShot=True, timerType=Qt.PreciseTimer,
+                                  timeout=self.doze_on_tower)
         self.sprites = self.load_sprites()
         self.motions = self.load_motions()
         self.action_sheets = self.load_action_sheets()
@@ -155,6 +161,18 @@ class Pet(QWidget):
         self.stage_frame = 0
         self.stage_duration = frames
         self.update()
+
+    def set_tower_rest(self, resting):
+        self.tower_sleep.stop()
+        self.tower_rest = "rest" if resting else ""
+        if resting:
+            self.tower_sleep.start()
+        self.update()
+
+    def doze_on_tower(self):
+        if self.tower_rest:
+            self.tower_rest = "sleep"
+            self.update()
 
     def attach_icon(self, icon, name, bounds):
         if self.ghost:
@@ -394,6 +412,27 @@ class Pet(QWidget):
             painter.restore()
             self.draw_file_play(painter)
             return
+        if self.tower_rest and not self.action and self.stage == "idle":
+            motion = "sleep" if self.tower_rest == "sleep" else "idle"
+            sprite = self.motions[motion][(self.frame // 5) % 4]
+            size = 39 if motion == "sleep" else 36
+            # Use the existing upright baseline for both poses.
+            painter.drawPixmap(QRect((44 - size) // 2, 41 - size, size, size), sprite)
+            painter.restore()
+            return
+        if self.wheel_running:
+            frame = (self.frame * 2 + self.subframe // 2) % 16
+            source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
+            painter.drawPixmap(QRect(1, 4, 42, 39), self.action_sheets[2], source)
+            painter.restore()
+            return
+        if self.toy_moving:
+            frame = (self.frame + self.subframe // 2) % 16
+            source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
+            sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
+            painter.drawPixmap(QRect(0, 4, 44, 39), sheet, source)
+            painter.restore()
+            return
         if self.action and self.stage == "idle":
             elapsed = self.frame + self.subframe / 4
             count = ACTION_FRAMES.get(self.action, 16)
@@ -545,8 +584,11 @@ class Pet(QWidget):
         if self.origin is None or not event.buttons() & Qt.LeftButton:
             return
         point = event.globalPosition().toPoint()
-        if (point - self.origin).manhattanLength() >= QApplication.startDragDistance():
+        if not self.dragged and (point - self.origin).manhattanLength() >= QApplication.startDragDistance():
             self.dragged = True
+            if self.tower_rest:
+                self.set_tower_rest(False)
+            self.drag_started.emit()
         if self.dragged:
             target = point - self.offset
             horizontal = (target.x() - self.x()) / self.scale
@@ -568,9 +610,8 @@ class Pet(QWidget):
             self.landing_sway = self.drag_sway
         self.update()
         if was_dragged:
+            self.dropped.emit(event.globalPosition().toPoint())
             self.moved.emit(self.pos())
-            if not self.ghost:
-                self.dropped.emit(event.globalPosition().toPoint())
         elif not self.return_icon():
             self.tapped.emit()
 
