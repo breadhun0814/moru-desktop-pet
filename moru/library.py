@@ -352,11 +352,18 @@ def desktop_path():
     return known_folder("B4BFCC3A-DB2C-424C-B029-7FE99A87C641")
 
 
+DOWNLOADS_FOLDER = "374DE290-123F-4565-9164-39C4925E467B"
+
+
+def downloads_path():
+    return known_folder(DOWNLOADS_FOLDER) if os.name == "nt" else Path.home() / "Downloads"
+
+
 def personal_folders():
     locations = {
         "Desktop": "B4BFCC3A-DB2C-424C-B029-7FE99A87C641",
         "Documents": "FDD39AD0-238F-46AF-ADB4-6C85480369C7",
-        "Downloads": "374DE290-123F-4565-9164-39C4925E467B",
+        "Downloads": DOWNLOADS_FOLDER,
         "Pictures": "33E28130-4E1E-4676-835A-98395C3BC3BB",
         "Music": "4BD8D571-6D19-48D3-BE97-422220080E43",
         "Videos": "18989B1D-99B5-455B-841C-AB7C74E4DDFC",

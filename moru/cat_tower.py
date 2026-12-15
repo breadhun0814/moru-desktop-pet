@@ -224,12 +224,29 @@ class CatTeaser(CatFurniture):
     def __init__(self, scale, top):
         super().__init__(scale, top)
         self.setToolTip("왼쪽 버튼으로 잡고 끌어 모루와 놀아 주세요.")
+        self.caught = False
 
     def configure(self, scale, top):
         super().configure(max(1, scale - 1), top)
 
     def lure(self):
         return self.mapToGlobal(QPoint(14 * self.scale, 36 * self.scale))
+
+    def set_caught(self, caught):
+        if self.caught != caught:
+            self.caught = caught
+            self.update()
+
+    def paintEvent(self, event):
+        if not self.caught:
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.drawPixmap(self.rect(), self.art)
+        painter.scale(self.scale, self.scale)
+        for x, y in ((2, 34), (12, 44), (24, 40)):
+            painter.fillRect(x, y - 1, 1, 3, QColor("#c67e48"))
+            painter.fillRect(x - 1, y, 3, 1, QColor("#f1c471"))
 
     @classmethod
     def make_art(cls):
@@ -261,5 +278,52 @@ class CatTeaser(CatFurniture):
         line([(12, 33), (17, 36), (20, 37)], "#efba80")
         line([(14, 32), (19, 33), (24, 35)], "#f5cf9c")
         line([(8, 30), (11, 31)], "#c65160", 2)
+        painter.end()
+        return art
+
+
+class CatBall(CatFurniture):
+    TITLE = "모루 공 장난감"
+    WIDTH = 16
+    HEIGHT = 17
+    SEAT_Y = 40
+    grabbed = Signal()
+
+    def __init__(self, scale, top):
+        super().__init__(scale, top)
+        self.angle = 0.0
+        self.setToolTip("왼쪽 버튼으로 잡아 밀고 놓으면 공이 굴러가요.")
+
+    def configure(self, scale, top):
+        super().configure(max(2, scale - 1), top)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        if event.button() == Qt.LeftButton:
+            self.grabbed.emit()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.drawPixmap(self.rect(), self.art)
+        painter.scale(self.scale, self.scale)
+        for offset, radius in ((0.0, 3), (2.1, 4), (4.2, 3)):
+            x = round(7.5 + cos(self.angle + offset) * radius)
+            y = round(7.5 + sin(self.angle + offset) * radius)
+            painter.fillRect(x, y, 2, 1, QColor("#f3dff1"))
+            painter.fillRect(x, y + 1, 1, 1, QColor("#c387b8"))
+
+    @classmethod
+    def make_art(cls):
+        art = QPixmap(cls.WIDTH, cls.HEIGHT)
+        art.fill(Qt.transparent)
+        painter = QPainter(art)
+        painter.setPen(Qt.NoPen)
+        for x, y, width, height, color in (
+            (1, 13, 14, 3, "#755767"), (0, 0, 16, 15, "#55415a"),
+            (1, 1, 14, 13, "#b36a9b"), (2, 1, 12, 11, "#d98eb6"),
+            (2, 2, 8, 7, "#f1b1d0"), (3, 2, 5, 3, "#fbd1e2"),
+        ):
+            painter.setBrush(QColor(color))
+            painter.drawEllipse(x, y, width, height)
         painter.end()
         return art

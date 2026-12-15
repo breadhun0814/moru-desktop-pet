@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 from PySide6.QtCore import QElapsedTimer, QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QBitmap, QColor, QFont, QImage, QPainter, QPixmap, QRegion
+from PySide6.QtGui import QBitmap, QColor, QFont, QImage, QPainter, QPixmap, QPolygon, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .dialogue import ACTIONS
@@ -70,6 +70,9 @@ class Pet(QWidget):
         self.tower_rest = ""
         self.wheel_running = False
         self.toy_moving = False
+        self.feather_pose = ""
+        self.feather_frame = 0
+        self.icon_moving = ""
         self.tower_sleep = QTimer(self, interval=2800, singleShot=True, timerType=Qt.PreciseTimer,
                                   timeout=self.doze_on_tower)
         self.sprites = self.load_sprites()
@@ -426,8 +429,12 @@ class Pet(QWidget):
             painter.drawPixmap(QRect(1, 4, 42, 39), self.action_sheets[2], source)
             painter.restore()
             return
-        if self.toy_moving:
-            frame = (self.frame + self.subframe // 2) % 16
+        if self.feather_pose:
+            self.draw_feather_pose(painter)
+            painter.restore()
+            return
+        if self.toy_moving or self.icon_moving:
+            frame = (self.frame + (0 if self.icon_moving == "carry" else self.subframe // 2)) % 16
             source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
             sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
             painter.drawPixmap(QRect(0, 4, 44, 39), sheet, source)
@@ -513,6 +520,67 @@ class Pet(QWidget):
             painter.setPen(QColor("#5c4a81"))
             painter.setFont(QFont("맑은 고딕", max(7, self.scale * 3), QFont.Bold))
             painter.drawText(box, Qt.AlignCenter, prop)
+
+    def feather_contact(self):
+        return QPoint((39 if self.direction > 0 else 5) * self.scale, 28 * self.scale)
+
+    def show_feather_pose(self, pose, progress=0):
+        self.feather_pose = pose
+        self.feather_frame = max(0, min(15, int(progress * 16)))
+        self.update()
+
+    def draw_feather_pose(self, painter):
+        phase, frame = self.feather_pose, self.feather_frame
+        if phase == "proud":
+            action, art_frame = 11, min(12, frame + 1)
+            rect = QRect(0, 4, 44, 39)
+        elif phase == "windup":
+            action, art_frame = 3, 2
+            sway = round(math.sin(frame * math.tau / 7) * 2)
+            rect = QRect(sway, 7, 44, 36)
+        else:
+            action, art_frame = 3, 5 if phase == "pounce" else 8
+            rect = QRect(0, 4, 44, 39)
+        if self.direction < 0:
+            painter.translate(44, 0)
+            painter.scale(-1, 1)
+        source = QRect(art_frame % 4 * 128, art_frame // 4 * 112, 128, 112)
+        if phase == "windup":
+            painter.save()
+            painter.setClipRect(QRect(0, 0, 44, 35))
+            painter.drawPixmap(rect, self.action_sheets[action], source)
+            painter.restore()
+            painter.save()
+            painter.setClipRect(QRect(0, 35, 44, 8))
+            painter.drawPixmap(QRect(0, 7, 44, 36), self.action_sheets[action], source)
+            painter.restore()
+        else:
+            painter.drawPixmap(rect, self.action_sheets[action], source)
+        if phase in ("catch", "swat") or (phase == "pounce" and frame >= 5):
+            outline, fur, highlight = QColor("#4c3d43"), QColor("#a39394"), QColor("#c9b7ad")
+            if phase == "swat":
+                reach = abs(frame - 5) // 2
+            else:
+                reach = 0 if phase == "catch" else max(0, 2 - frame // 5)
+            painter.setPen(Qt.NoPen)
+
+            def paw(points, color):
+                painter.setBrush(color)
+                painter.drawPolygon(QPolygon([QPoint(x - reach, y) for x, y in points]))
+
+            if phase != "swat":
+                paw([(30, 24), (35, 22), (37, 22), (39, 24), (39, 26), (36, 27), (31, 27)], outline)
+                paw([(30, 25), (35, 23), (37, 23), (38, 24), (38, 25), (35, 26), (31, 26)], QColor("#938388"))
+            paw([(29, 28), (34, 26), (37, 25), (40, 25), (42, 27), (42, 29),
+                 (40, 31), (36, 31), (34, 30), (30, 30)], outline)
+            paw([(30, 28), (35, 27), (37, 26), (40, 26), (41, 27), (41, 29),
+                 (40, 30), (36, 30), (34, 29), (30, 29)], fur)
+            painter.fillRect(38 - reach, 26, 2, 1, highlight)
+            painter.fillRect(40 - reach, 28, 1, 1, QColor("#807175"))
+        elif phase == "proud":
+            for x, y in ((35, 12), (38, 16)):
+                painter.fillRect(x, y - 1, 1, 3, QColor("#bf8b56"))
+                painter.fillRect(x - 1, y, 3, 1, QColor("#f4c776"))
 
     def draw_file_play(self, painter):
         painter.save()

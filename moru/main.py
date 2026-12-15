@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import json
-from math import ceil, hypot
+from math import ceil, hypot, pi, sin
 import os
 import random
 import re
@@ -10,23 +10,28 @@ import subprocess
 import sys
 import time
 import uuid
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QFileInfo, QLocale, QPoint, QRect, Qt, QTimer, QUrl, Signal, QObject
-from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QTextOption
+from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QFileInfo, QFileSystemWatcher, QLocale, QPoint, QRect, QSize, Qt, QTimer, QUrl, Signal, QObject
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QTextOption, QWindow
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
     QLabel, QListWidget, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTextEdit,
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
-from .cat_tower import CatTeaser, CatTower, CatWheel
+from .ball_motion import BallRoll
+from .cat_tower import CatBall, CatTeaser, CatTower, CatWheel
 from .chatgpt import ChatGPTError, Subscription
+from .desktop_layout import DesktopLayoutError, IconMove, desktop_monitor_device, plan_desktop_move, place_desktop_icon
 from .dialogue import ACTIONS, Command, Result, build_graph, cat_speech, invoke, parse, pet_reply
-from .library import Cancelled, check, local_drives, personal_folders, scan, system_search_exclusions
+from .downloads import DownloadTracker, read_downloads
+from .library import Cancelled, check, downloads_path, local_drives, personal_folders, scan, system_search_exclusions
 from .natural_speech import MODEL_URL as NATURAL_MODEL_URL, PACK_NAME as NATURAL_PACK_NAME, NaturalSpeech
 from .natural_speech import install_pack as install_natural_pack, pack_ready as natural_pack_ready
 from .pet import IconGhost, Pet, desktop_icon_at
@@ -38,6 +43,7 @@ from .voice import (
 PROJECT = Path(__file__).resolve().parent.parent
 EXAMPLES = (PROJECT / "examples").resolve()
 ROAM_IDLE_MS = 30_000
+PRANK_INTERVAL_MS = 20_000
 CHAT_WIDTH = 500
 CHAT_HEIGHT = 535
 SPEECH_STYLES = {
@@ -48,6 +54,38 @@ SPEECH_STYLES = {
 }
 SPEECH_SAMPLE = "안녕! 나 모루야. 오늘도 옆에 있을게냥.\n\n뭐부터 해 볼까?"
 VOICE_CAPTURE_MODES = {"push": "눌러서 말하기", "continuous": "계속 말하기"}
+
+
+@dataclass(frozen=True)
+class IconDisplay:
+    device: str
+    qt_name: str
+
+
+@dataclass
+class IconTrip:
+    ghost: IconGhost
+    move: IconMove
+    device: str
+    screen: object
+    start: QPoint
+    pickup: QPoint
+    drop: QPoint
+    destination: QPoint
+    started: float
+    prank: bool
+    cross_screen: bool
+    phase: str = ""
+
+
+@dataclass
+class FeatherPounce:
+    phase: str
+    started: float
+    launch: QPoint
+    landing: QPoint
+
+
 STYLE = """
 QDialog { background: #f7f6fb; color: #29253a; }
 QDialog#moruChat { background: transparent; }
@@ -64,6 +102,7 @@ QLabel#sub, QLabel#status { color: #614f84; }
 QLabel#status { background: #eee8fa; padding: 8px 10px; border-radius: 8px; }
 QLabel#label { font-weight: 700; }
 QFrame#card { background: #ffffff; border: 1px solid #e5dff0; border-radius: 11px; }
+QFrame#downloadNotice { background: #fbf9ff; border: 1px solid #daccec; border-radius: 9px; }
 QFrame#userCard { background: #eee8fa; border-radius: 11px; }
 QScrollArea { border: none; background: transparent; }
 QWidget#messages, QWidget#viewport { background: transparent; }
@@ -410,7 +449,26 @@ class Controller(QObject):
         self.tower = CatTower(self.pet.scale, self.cfg["top"])
         self.wheel = CatWheel(self.pet.scale, self.cfg["top"])
         self.toy = CatTeaser(self.pet.scale, self.cfg["top"])
+        self.ball = CatBall(self.pet.scale, self.cfg["top"])
+        self.ball_timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.roll_ball)
+        self.ball_samples = deque(maxlen=8)
+        self.ball_motion = None
+        self.ball_swat_at = None
+        self.ball.grabbed.connect(self.grab_ball)
+        self.ball.drag_requested.connect(self.move_ball)
+        self.ball.drag_finished.connect(self.release_ball)
         self.toy_follow = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.follow_toy)
+        self.feather_pounce = None
+        self.feather_attempt = None
+        self.toy_drag_held = False
+        self.prank_timer = QTimer(self, interval=PRANK_INTERVAL_MS, timeout=self.prank_icons)
+        self.icon_trip_timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.animate_icon_trip)
+        self.icon_trip = None
+        self.layout_request = None
+        self.prank_display = None
+        self.organize_displays = deque()
+        self.organize_had_files = False
+        self.organized_files = set()
         self.toy.drag_requested.connect(self.move_toy)
         self.toy.drag_finished.connect(self.release_toy)
         for furniture, key in ((self.tower, "tower_position"), (self.wheel, "wheel_position")):
@@ -418,6 +476,7 @@ class Controller(QObject):
             furniture.drag_finished.connect(lambda item=furniture, name=key: self.remember_furniture_position(item, name))
         self.pet.drag_started.connect(self.stop_wheel)
         self.pet.drag_started.connect(self.stop_toy_chase)
+        self.pet.drag_started.connect(self.stop_ball_play)
         self.chat = Chat(self)
         self.refresh_chatgpt_hint()
         self.chat.submitted.connect(self.submit)
@@ -427,6 +486,7 @@ class Controller(QObject):
         self.pet.dropped.connect(self.drop)
         self.pet.files_dropped.connect(self.play_dropped_files)
         self.pet.interacted.connect(self.record_pet_activity)
+        self.pet.drag_started.connect(self.interrupt_icon_layout)
         self.pet.walk_finished.connect(self.choose_roaming_action)
         self.pet.auto_motion_finished.connect(self.resume_roaming)
         self.chat.finished.connect(self.record_pet_activity)
@@ -447,6 +507,12 @@ class Controller(QObject):
         self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self.tray_activated)
         self.tray.show()
+        self.download_tracker = None
+        self.download_watch = QFileSystemWatcher(self)
+        self.download_watch.directoryChanged.connect(lambda _path: self.download_check.start(220))
+        self.download_check = QTimer(self, singleShot=True, timeout=self.scan_downloads)
+        self.download_notice = None
+        self.download_notice_timer = QTimer(self, singleShot=True, timeout=self.close_download_notice)
         self.hotkey = ShowMoruHotkey(self.show_pet, self.start_voice_hotkey)
         self.has_hotkey = os.name == "nt" and bool(
             ctypes.windll.user32.RegisterHotKey(None, self.hotkey.ID, 0x4003, ord("M"))
@@ -463,18 +529,19 @@ class Controller(QObject):
         self.pet.show()
         self.configure_voice()
         self.reindex()
+        self.configure_downloads()
         self.app.aboutToQuit.connect(self.stop_voice_session)
         self.app.aboutToQuit.connect(self.jobs.close)
 
     def load(self):
-        defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True,
+        defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True, download_alerts=True,
                         voice_enabled=True, voice_device="", voice_autosend=False, voice_capture="push",
                         voice_engine="whisper", voice_language="ko", speak_rate=0, speak_style="natural", natural_voice_path="",
                         focus_seconds=1500,
                         chatgpt_host="", chatgpt_models={},
                         speak=False, date="", snacks=0, plays=0, mood=70, fullness=70, hat=False, reward_day="",
                         shortcuts={}, diary="", remember=False, position=[], tower_position=[], wheel_position=[],
-                        toy_position=[])
+                        toy_position=[], ball_position=[])
         try:
             data = json.loads(self.config_file.read_text(encoding="utf-8"))
             defaults.update({key: value for key, value in data.items()
@@ -551,6 +618,15 @@ class Controller(QObject):
         self.toy_action = playground.addAction("깃털 장난감")
         self.toy_action.setCheckable(True)
         self.toy_action.toggled.connect(self.toggle_toy)
+        self.ball_action = playground.addAction("공 장난감")
+        self.ball_action.setCheckable(True)
+        self.ball_action.toggled.connect(self.toggle_ball)
+        self.prank_action = menu.addAction("장난꾸러기 모드")
+        self.prank_action.setCheckable(True)
+        self.prank_action.toggled.connect(self.toggle_prank)
+        self.organize_action = menu.addAction("정리하기")
+        self.organize_action.setCheckable(True)
+        self.organize_action.toggled.connect(self.toggle_organize)
         menu.addAction("설정", self.settings)
         actions = QMenu("행동", menu)
         menu.addMenu(actions)
@@ -561,7 +637,6 @@ class Controller(QObject):
                 action = index + 1
                 item = group.addAction(ACTIONS[index])
                 item.triggered.connect(lambda checked=False, action=action: self.perform((action,)))
-        menu.addAction("돌보기 · 일일 미션", self.care)
         self.focus_action = menu.addAction("집중 타이머", self.focus)
         if self.demo_icons:
             menu.addAction("데모 아이콘으로 장난", self.demo)
@@ -572,6 +647,252 @@ class Controller(QObject):
 
     def open_menu(self, point):
         self.menu.popup(point)
+
+    def toggle_prank(self, enabled):
+        if enabled:
+            self.organize_action.setChecked(False)
+            self.prank_display = self.capture_icon_display(self.prank_action)
+            if self.prank_display is None:
+                return
+            self.prank_timer.start()
+            QTimer.singleShot(0, self.prank_icons)
+        else:
+            self.prank_display = None
+            self.prank_timer.stop()
+            if self.layout_request == "prank":
+                self.jobs.cancel("desktop-layout")
+            self.stop_icon_trip()
+
+    def prank_icons(self):
+        display = self.prank_display
+        if (display and self.prank_action.isChecked() and self.pet.isVisible() and not self.focus_until
+                and self.pet.origin is None and not self.pet.ghost and not self.pet.action
+                and self.pet.stage == "idle" and not self.furniture_in_use()
+                and not self.toy_follow.isActive() and not self.ball_timer.isActive() and self.icon_trip is None
+                and self.pet.windowHandle().screen().name() == display.qt_name):
+            self.request_icon_layout("prank", display)
+
+    def toggle_organize(self, enabled):
+        if not enabled:
+            self.organize_displays.clear()
+            if self.layout_request == "organize":
+                self.jobs.cancel("desktop-layout")
+            self.stop_icon_trip()
+            return
+        self.prank_action.setChecked(False)
+        self.stop_icon_trip()
+        self.stop_toy_chase()
+        self.stop_ball_play()
+        self.stop_wheel()
+        self.pet.set_tower_rest(False)
+        display = self.capture_icon_display(self.organize_action)
+        if display is None:
+            return
+        self.organize_displays = deque(self.connected_icon_displays(display))
+        self.organize_had_files = False
+        self.organized_files.clear()
+        self.continue_organizing()
+
+    def continue_organizing(self):
+        if not self.organize_action.isChecked() or self.icon_trip is not None:
+            return
+        if self.organize_displays:
+            self.request_icon_layout("organize", self.organize_displays[0])
+        else:
+            self.finish_organizing()
+
+    def finish_organizing(self):
+        self.organize_action.setChecked(False)
+        count = len(self.organized_files)
+        if count:
+            self.pet.play((30,))
+        if count:
+            message = f"파일 아이콘 {count}개를 정리했어요."
+        elif self.organize_had_files:
+            message = "바탕화면 파일 아이콘이 이미 정리돼 있어요."
+        else:
+            message = "연결된 화면에 정리할 파일 아이콘이 없어요."
+        self.tray.showMessage("모루 · 정리하기", message)
+
+    def interrupt_icon_layout(self):
+        self.organize_action.setChecked(False)
+        self.stop_icon_trip()
+
+    def capture_icon_display(self, action):
+        try:
+            device = desktop_monitor_device(int(self.pet.winId()))
+        except DesktopLayoutError as error:
+            action.setChecked(False)
+            self.tray.showMessage(f"모루 · {action.text()}", str(error))
+            return None
+        return IconDisplay(device, self.pet.windowHandle().screen().name())
+
+    def connected_icon_displays(self, current):
+        yield current
+        devices = {current.device.casefold()}
+        for screen in self.app.screens():
+            if screen.name() == current.qt_name:
+                continue
+            # Resolve through a native window so Qt names and mixed DPI coordinates are not guessed.
+            window = QWindow(screen)
+            window.setFlags(Qt.Tool | Qt.FramelessWindowHint)
+            window.setGeometry(QRect(screen.geometry().center(), QSize(1, 1)))
+            try:
+                device = desktop_monitor_device(int(window.winId()))
+            except DesktopLayoutError:
+                continue
+            finally:
+                window.destroy()
+            if device.casefold() not in devices:
+                devices.add(device.casefold())
+                yield IconDisplay(device, screen.name())
+
+    def request_icon_layout(self, operation, display):
+        if "desktop-layout" in self.jobs.active:
+            return
+        self.layout_request = operation
+        self.jobs.start(
+            "desktop-layout",
+            lambda cancel: (operation, display, plan_desktop_move(display.device, operation == "organize", cancel)),
+        )
+
+    def show_icon_layout(self, value, error):
+        if error:
+            if self.layout_request == "prank":
+                self.prank_action.setChecked(False)
+            else:
+                self.organize_action.setChecked(False)
+            if not isinstance(error, Cancelled):
+                message = str(error) if isinstance(error, DesktopLayoutError) else "Windows 바탕화면에 연결할 수 없어요."
+                self.tray.showMessage("모루 · 바탕화면 배치", message)
+            return
+        operation, display, (move, origin, has_files) = value
+        screen = next((screen for screen in self.app.screens() if screen.name() == display.qt_name), None)
+        if operation == "organize":
+            if not self.organize_action.isChecked() or not self.organize_displays or self.organize_displays[0] != display:
+                return
+            self.organize_had_files |= has_files
+            if move is None or screen is None:
+                self.organize_displays.popleft()
+                self.continue_organizing()
+                return
+        can_prank = self.prank_action.isChecked() and not self.focus_until and self.prank_display == display
+        if (move and screen and (operation == "organize" or can_prank)
+                and self.pet.isVisible() and self.pet.origin is None and not self.furniture_in_use()
+                and not self.toy_follow.isActive() and not self.ball_timer.isActive()
+                and (operation == "organize" or self.pet.windowHandle().screen() == screen)):
+            self.stop_icon_trip()
+            self.start_icon_trip(move, display.device, screen, origin, operation == "prank")
+        elif operation == "organize":
+            self.organize_action.setChecked(False)
+
+    def start_icon_trip(self, move, device, screen, origin, prank):
+        self.record_pet_activity()
+        self.pet.play(())
+        self.pet.set_stage("idle")
+        self.pet.landing_tick = None
+        corner, ratio = screen.geometry().topLeft(), screen.devicePixelRatio()
+        source, target = (
+            corner + QPoint(round((x - origin[0]) / ratio) + 16, round((y - origin[1]) / ratio) + 16)
+            for x, y in (move.before, move.after)
+        )
+        start = self.pet.pos()
+        offset = QPoint(self.pet.width() // 2, self.pet.height() // 2)
+        pick_up = source - offset
+        put_down = target - offset
+        ghost = IconGhost(self.icon_provider.icon(QFileInfo(str(move.path))), move.path.name, QRect(source, source))
+        ghost.hide()
+        cross_screen = self.pet.windowHandle().screen() != screen
+        self.icon_trip = IconTrip(ghost, move, device, screen, start, pick_up, put_down, target, time.monotonic(), prank, cross_screen)
+        self.icon_trip_timer.start()
+
+    def animate_icon_trip(self):
+        trip = self.icon_trip
+        elapsed = time.monotonic() - trip.started
+        approach_delta = trip.pickup - trip.start
+        carry_delta = trip.drop - trip.pickup
+        approach_speed, carry_speed = (470, 330) if trip.prank else (450, 340)
+        approach = max(.35, hypot(approach_delta.x(), approach_delta.y()) / approach_speed)
+        carry = max(.5, hypot(carry_delta.x(), carry_delta.y()) / carry_speed)
+        pick_time, drop_time = .34, .42
+        if elapsed < approach:
+            self.walk_icon_trip(trip, trip.start, trip.pickup, elapsed / approach, "walk", constrain=not trip.cross_screen)
+            return
+        elapsed -= approach
+        if elapsed < pick_time:
+            self.keep_pet_on_screen(trip.pickup, trip.screen)
+            self.pose_icon_trip(trip, "pick", 31)
+            return
+        elapsed -= pick_time
+        if elapsed < carry:
+            self.walk_icon_trip(trip, trip.pickup, trip.drop, elapsed / carry, "carry")
+            trip.ghost.move(self.pet.geometry().center() - QPoint(37, 42))
+            trip.ghost.show()
+            return
+        elapsed -= carry
+        if elapsed < drop_time:
+            self.keep_pet_on_screen(trip.drop, trip.screen)
+            self.pose_icon_trip(trip, "drop", 35)
+            hand = self.pet.geometry().center() - QPoint(37, 42)
+            delta = trip.destination - QPoint(37, 29) - hand
+            trip.ghost.move(hand + QPoint(round(delta.x() * elapsed / drop_time), round(delta.y() * elapsed / drop_time)))
+            trip.ghost.show()
+            return
+        self.keep_pet_on_screen(trip.drop, trip.screen)
+        trip.ghost.move(trip.destination - QPoint(37, 29))
+        self.icon_trip_timer.stop()
+        self.jobs.start("desktop-drop", lambda cancel: place_desktop_icon(trip.device, trip.move, cancel))
+
+    def walk_icon_trip(self, trip, from_point, to_point, fraction, motion, *, constrain=True):
+        delta = to_point - from_point
+        if delta.x():
+            self.pet.direction = 1 if delta.x() > 0 else -1
+        self.pet.icon_moving = motion
+        point = from_point + QPoint(round(delta.x() * fraction), round(delta.y() * fraction))
+        if constrain:
+            self.keep_pet_on_screen(point, trip.screen)
+        else:
+            self.pet.move(point)
+        self.pet.update()
+
+    def pose_icon_trip(self, trip, phase, action):
+        if trip.phase != phase:
+            trip.phase = phase
+            self.pet.icon_moving = ""
+            self.pet.play((action,))
+
+    def close_icon_ghost(self):
+        if self.icon_trip:
+            self.icon_trip.ghost.close()
+            self.icon_trip.ghost.deleteLater()
+            self.icon_trip = None
+
+    def stop_icon_trip(self):
+        self.jobs.cancel("desktop-drop")
+        self.icon_trip_timer.stop()
+        self.close_icon_ghost()
+        self.pet.icon_moving = ""
+        self.pet.update()
+
+    def finish_icon_drop(self, moved, error):
+        trip = self.icon_trip
+        self.stop_icon_trip()
+        if trip is None:
+            return
+        if error and not isinstance(error, Cancelled):
+            action = self.prank_action if trip.prank else self.organize_action
+            action.setChecked(False)
+            message = str(error) if isinstance(error, DesktopLayoutError) else "바탕화면 아이콘을 내려놓을 수 없어요."
+            self.tray.showMessage(f"모루 · {action.text()}", message)
+        elif trip.prank:
+            if moved:
+                self.pet.play((11,))
+        elif moved:
+            self.organized_files.add(trip.move.path)
+            QTimer.singleShot(180, self.continue_organizing)
+        else:
+            self.organize_action.setChecked(False)
+            self.tray.showMessage("모루 · 정리하기", "아이콘 위치가 바뀌었어요. 정리하기를 다시 눌러 주세요.")
 
     def position_furniture(self, furniture, position=None, screen=None):
         anchor = self.pet.geometry().center() if position is None else position
@@ -658,7 +979,10 @@ class Controller(QObject):
 
     def move_toy(self, position, cursor):
         self.position_furniture(self.toy, position, self.app.screenAt(cursor))
-        if not self.toy_follow.isActive():
+        if not self.toy_follow.isActive() or not self.toy_drag_held:
+            self.stop_ball_play()
+            self.stop_toy_chase()
+            self.interrupt_icon_layout()
             self.stop_wheel()
             self.pet.set_tower_rest(False)
             self.jobs.cancel("icon")
@@ -669,20 +993,37 @@ class Controller(QObject):
             self.pet.landing_tick = None
             self.toy_follow.start()
             self.record_pet_activity()
+        self.toy_drag_held = True
+
     def follow_toy(self):
         lure = self.toy.lure()
+        if self.feather_pounce and self.advance_feather_pounce(lure):
+            return
         delta = lure - self.pet.geometry().center()
         distance = hypot(delta.x(), delta.y())
+        scale = self.pet.scale
+        if self.feather_attempt is not None and (lure - self.feather_attempt).manhattanLength() >= 24 * scale:
+            self.feather_attempt = None
+        if distance <= 20 * scale and self.feather_attempt is None:
+            now = time.monotonic()
+            position = self.pet.pos()
+            self.feather_pounce = FeatherPounce("windup", now, position, position)
+            self.pet.toy_moving = False
+            self.pet.show_feather_pose("windup")
+            return
         gap = self.pet.scale * 14
         if distance <= gap + 1:
             self.pet.toy_moving = False
             self.pet.update()
             return
+        self.follow_play_target(lure, delta, distance, gap)
+
+    def follow_play_target(self, target, delta, distance, gap):
         if abs(delta.x()) > self.pet.scale:
             self.pet.direction = 1 if delta.x() > 0 else -1
         fraction = min((distance - gap) * .22, self.pet.scale * 2.4) / distance
         next_position = self.pet.pos() + QPoint(round(delta.x() * fraction), round(delta.y() * fraction))
-        target_screen = self.app.screenAt(lure)
+        target_screen = self.app.screenAt(target)
         screen = self.app.screenAt(self.pet.geometry().center()) or target_screen or self.app.primaryScreen()
         bounds = screen.availableGeometry()
         if target_screen is None or target_screen == screen:
@@ -694,16 +1035,188 @@ class Controller(QObject):
         if self.chat.isVisible():
             self.position_chat()
 
+    def advance_feather_pounce(self, lure):
+        move = self.feather_pounce
+        now = time.monotonic()
+        elapsed = now - move.started
+        scale = self.pet.scale
+        if move.phase == "windup":
+            delta = lure - self.pet.geometry().center()
+            if hypot(delta.x(), delta.y()) > 27 * scale:
+                self.feather_pounce = None
+                self.pet.show_feather_pose("")
+                return False
+            if abs(delta.x()) > scale:
+                self.pet.direction = 1 if delta.x() > 0 else -1
+            if elapsed < .46:
+                self.pet.show_feather_pose("windup", elapsed / .46)
+                return True
+            move.phase, move.started = "pounce", now
+            move.landing = lure - self.pet.feather_contact()
+            self.pet.show_feather_pose("pounce")
+            return True
+        if move.phase == "pounce":
+            progress = min(1, elapsed / .33)
+            delta = move.landing - move.launch
+            point = move.launch + QPoint(round(delta.x() * progress),
+                                         round(delta.y() * progress - sin(pi * progress) * 8 * scale))
+            screen = self.app.screenAt(point + self.pet.rect().center()) or self.app.primaryScreen()
+            self.keep_pet_on_screen(point, screen)
+            self.pet.show_feather_pose("pounce", progress)
+            if progress < 1:
+                return True
+            self.feather_attempt = lure
+            if (self.pet.pos() + self.pet.feather_contact() - lure).manhattanLength() > 5 * scale:
+                self.feather_pounce = None
+                self.pet.show_feather_pose("")
+                return False
+            move.phase, move.started = "catch", now
+            self.toy.set_caught(True)
+            self.pet.show_feather_pose("catch")
+            return True
+        if move.phase == "catch":
+            if elapsed < .28 and (lure - self.feather_attempt).manhattanLength() < 8 * scale:
+                return True
+            self.toy.set_caught(False)
+            move.phase, move.started = "proud", now
+            self.pet.show_feather_pose("proud")
+            return True
+        if elapsed < .75:
+            self.pet.show_feather_pose("proud", elapsed / .75)
+            return True
+        self.feather_pounce = None
+        self.pet.show_feather_pose("")
+        if not self.toy_drag_held:
+            self.stop_toy_chase()
+            return True
+        return False
+
     def stop_toy_chase(self):
+        self.toy_drag_held = False
         if self.toy_follow.isActive():
             self.toy_follow.stop()
+            self.feather_pounce = None
+            self.feather_attempt = None
+            self.toy.set_caught(False)
             self.pet.toy_moving = False
-            self.pet.update()
+            self.pet.show_feather_pose("")
             self.schedule_random()
 
     def release_toy(self):
-        self.stop_toy_chase()
+        self.toy_drag_held = False
+        if self.feather_pounce is None or self.feather_pounce.phase not in ("catch", "proud"):
+            self.stop_toy_chase()
         self.remember_furniture_position(self.toy, "toy_position")
+
+    def toggle_ball(self, shown):
+        if shown:
+            self.record_pet_activity()
+            self.show_furniture(self.ball, "ball_position")
+        else:
+            self.stop_ball_play()
+            self.ball.hide()
+
+    def grab_ball(self):
+        self.stop_ball_play()
+        self.ball_samples.clear()
+        self.ball_samples.append((time.monotonic(), self.ball.pos()))
+
+    def move_ball(self, position, cursor):
+        old = self.ball.pos()
+        self.position_furniture(self.ball, position, self.app.screenAt(cursor))
+        if self.ball.pos() != old:
+            self.ball.angle += (self.ball.x() - old.x() + .5 * (self.ball.y() - old.y())) / (self.ball.width() / 2)
+            self.ball_samples.append((time.monotonic(), self.ball.pos()))
+            self.ball.update()
+
+    def release_ball(self):
+        self.remember_furniture_position(self.ball, "ball_position")
+        if len(self.ball_samples) < 2:
+            return
+        now = time.monotonic()
+        last_time, end = self.ball_samples[-1]
+        if now - last_time > .16:
+            return
+        first_time, start = next(
+            (sample for sample in self.ball_samples if .025 <= last_time - sample[0] <= .14),
+            self.ball_samples[0],
+        )
+        delta = end - start
+        distance = hypot(delta.x(), delta.y())
+        if distance < 2:
+            return
+        speed = min(680, max(95, distance / max(.04, last_time - first_time)))
+        self.stop_toy_chase()
+        self.interrupt_icon_layout()
+        self.stop_wheel()
+        self.pet.set_tower_rest(False)
+        self.pet.clear_icon()
+        self.pet.play(())
+        self.pet.set_stage("idle")
+        self.ball_screen = self.app.screenAt(self.ball.geometry().center()) or self.app.primaryScreen()
+        self.ball_motion = BallRoll(end.x(), end.y(), delta.x() * speed / distance, delta.y() * speed / distance)
+        self.ball_tick = self.ball_started = now
+        self.ball_can_swat = True
+        self.ball_swat_at = None
+        self.ball_timer.start()
+        self.record_pet_activity()
+
+    def roll_ball(self):
+        if not self.ball.isVisible() or self.ball_screen not in self.app.screens():
+            self.stop_ball_play()
+            return
+        now = time.monotonic()
+        delta_time = min(.05, now - self.ball_tick)
+        self.ball_tick = now
+        area = self.ball_screen.availableGeometry()
+        motion = self.ball_motion
+        x, y = motion.x, motion.y
+        motion.advance(delta_time, (area.left(), area.top(), area.right() - self.ball.width() + 1,
+                                    area.bottom() - self.ball.height() + 1))
+        self.ball.move(round(motion.x), round(motion.y))
+        self.ball.angle += (motion.x - x + .5 * (motion.y - y)) / (self.ball.width() / 2)
+        self.ball.update()
+        target = self.ball.geometry().center()
+        delta = target - self.pet.geometry().center()
+        distance = hypot(delta.x(), delta.y())
+        reach = 19 * self.pet.scale
+        if self.ball_swat_at is not None:
+            elapsed = now - self.ball_swat_at
+            self.pet.show_feather_pose("swat", elapsed / .36)
+            if elapsed >= .12 and self.ball_can_swat:
+                if distance <= reach + 5 * self.pet.scale:
+                    self.ball_can_swat = False
+                    direction = 1 if delta.x() >= 0 else -1
+                    motion.vx = 300 * direction
+                    motion.vy = max(-140, min(140, delta.y() * 4))
+                else:
+                    self.ball_swat_at = None
+                    self.pet.show_feather_pose("")
+            if elapsed >= .36:
+                self.ball_swat_at = None
+                self.pet.show_feather_pose("")
+        elif self.ball_can_swat:
+            if distance <= reach and motion.speed < 240:
+                self.ball_swat_at = now
+                self.pet.toy_moving = False
+                self.pet.direction = 1 if delta.x() >= 0 else -1
+                self.pet.show_feather_pose("swat")
+            elif distance > reach:
+                self.follow_play_target(target, delta, distance, reach - self.pet.scale * 3)
+            elif self.pet.toy_moving:
+                self.pet.toy_moving = False
+                self.pet.update()
+        if now - self.ball_started > 12 or (not self.ball_can_swat and not motion.speed and self.ball_swat_at is None):
+            self.stop_ball_play()
+
+    def stop_ball_play(self):
+        if self.ball_timer.isActive():
+            self.ball_timer.stop()
+            self.ball_motion = None
+            self.pet.toy_moving = False
+            self.pet.show_feather_pose("")
+            self.remember_furniture_position(self.ball, "ball_position")
+            self.schedule_random()
 
     def furniture_in_use(self):
         if self.pet.wheel_running:
@@ -744,7 +1257,7 @@ class Controller(QObject):
         height = min(CHAT_HEIGHT, area.height())
         rightmost = area.right() - width + 1
         x = min(pet.right() + 5, rightmost)
-        if (not self.furniture_in_use() and not self.toy_follow.isActive()
+        if (not self.furniture_in_use() and not self.toy_follow.isActive() and not self.ball_timer.isActive()
                 and x <= pet.right() and x - pet.width() - 4 >= area.left()):
             self.pet.move(x - pet.width() - 4, pet.top())
         y = min(max(pet.top() - height + 84, area.top()), area.bottom() - height + 1)
@@ -762,6 +1275,8 @@ class Controller(QObject):
                 self.show_furniture(self.wheel, "wheel_position")
             if self.toy_action.isChecked():
                 self.show_furniture(self.toy, "toy_position")
+            if self.ball_action.isChecked():
+                self.show_furniture(self.ball, "ball_position")
             self.record_pet_activity()
         self.pet.raise_()
 
@@ -769,7 +1284,10 @@ class Controller(QObject):
         if not self.pet.isVisible():
             return
         self.chat.hide()
+        self.close_download_notice()
         self.stop_voice_session()
+        self.prank_action.setChecked(False)
+        self.interrupt_icon_layout()
         self.record_pet_activity()
         was_playing = self.pet.file_play
         self.pet.clear_icon()
@@ -783,6 +1301,8 @@ class Controller(QObject):
         self.wheel.hide()
         self.stop_toy_chase()
         self.toy.hide()
+        self.stop_ball_play()
+        self.ball.hide()
         self.pet.hide()
         shortcut = "Ctrl+Alt+M 또는 " if self.has_hotkey else ""
         self.tray.showMessage("모루를 숨겼어요", shortcut + "작업 표시줄의 ∧ 안에 있는 모루 아이콘으로 다시 표시할 수 있어요.")
@@ -794,7 +1314,7 @@ class Controller(QObject):
             self.open_chat()
 
     def schedule_random(self):
-        if self.cfg["random_actions"] and not self.furniture_in_use() and not self.toy_follow.isActive():
+        if self.cfg["random_actions"] and not self.furniture_in_use() and not self.toy_follow.isActive() and not self.ball_timer.isActive():
             self.random_timer.start(ROAM_IDLE_MS)
         else:
             self.random_timer.stop()
@@ -805,7 +1325,7 @@ class Controller(QObject):
 
     def can_roam(self):
         return (self.cfg["random_actions"] and self.pet.isVisible() and not self.focus_until and not self.furniture_in_use()
-                and not self.toy_follow.isActive()
+                and not self.toy_follow.isActive() and not self.ball_timer.isActive() and self.icon_trip is None
                 and not self.chat.isVisible() and not self.menu.isVisible() and not self.tray_menu.isVisible()
                 and self.pet.origin is None and self.pet.landing_tick is None
                 and self.pet.stage == "idle" and not self.pet.action and not self.pet.ghost)
@@ -992,6 +1512,15 @@ class Controller(QObject):
         if not self.jobs.accept(channel, serial):
             return
         self.update_stop_button()
+        if channel == "downloads":
+            self.download_scan_finished(value)
+            return
+        if channel == "desktop-layout":
+            self.show_icon_layout(value, error)
+            return
+        if channel == "desktop-drop":
+            self.finish_icon_drop(value, error)
+            return
         if channel == "speech-play":
             if error and not isinstance(error, Cancelled):
                 if self.natural_settings_refresh:
@@ -1210,6 +1739,97 @@ class Controller(QObject):
     def open_file(self, path):
         if not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             self.chat.card("파일 열기 실패", str(path))
+
+    def configure_downloads(self):
+        self.download_check.stop()
+        self.jobs.cancel("downloads")
+        if self.download_watch.directories():
+            self.download_watch.removePaths(self.download_watch.directories())
+        self.download_tracker = None
+        self.close_download_notice()
+        if self.cfg["download_alerts"]:
+            try:
+                self.download_tracker = DownloadTracker(downloads_path())
+            except OSError:
+                return
+            self.scan_downloads()
+
+    def scan_downloads(self):
+        if self.download_tracker is None:
+            return
+        if "downloads" in self.jobs.active:
+            self.download_check.start(240)
+            return
+        folder = self.download_tracker.folder
+        self.jobs.start("downloads", lambda cancel: read_downloads(folder))
+
+    def download_scan_finished(self, snapshot):
+        if self.download_tracker is None:
+            return
+        if snapshot is None:
+            self.download_check.start(5000)
+            return
+        path = str(self.download_tracker.folder)
+        if path not in self.download_watch.directories() and not self.download_watch.addPath(path):
+            self.download_check.start(5000)
+        for file in self.download_tracker.update(snapshot, time.monotonic()):
+            self.announce_download(file)
+        if self.download_tracker.pending:
+            self.download_check.start(900)
+
+    def announce_download(self, path):
+        card = self.chat.card("다운로드 마중", path.name)
+        card.addLayout(self.download_buttons(path))
+        if self.focus_until:
+            return
+        if not self.pet.isVisible():
+            self.tray.showMessage("모루 · 다운로드 마중", path.name)
+            return
+        self.close_download_notice()
+        notice = QFrame(objectName="downloadNotice")
+        notice.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
+                              | (Qt.WindowStaysOnTopHint if self.cfg["top"] else Qt.WindowType(0)))
+        notice.setAttribute(Qt.WA_ShowWithoutActivating)
+        notice.setAttribute(Qt.WA_StyledBackground)
+        notice.setFixedWidth(277)
+        layout = QVBoxLayout(notice)
+        title = QHBoxLayout()
+        title.addWidget(label("다운로드 마중", "label"), 1)
+        close = button("×", self.close_download_notice)
+        close.setAccessibleName("다운로드 알림 닫기")
+        title.addWidget(close)
+        layout.addLayout(title)
+        layout.addWidget(FileNameLabel(path.name))
+        layout.addLayout(self.download_buttons(path, dismiss=True))
+        notice.adjustSize()
+        screen = self.app.screenAt(self.pet.geometry().center()) or self.app.primaryScreen()
+        area = screen.availableGeometry()
+        x = self.pet.geometry().right() + 7
+        if x + notice.width() > area.right():
+            x = self.pet.x() - notice.width() - 7
+        y = min(self.pet.y(), area.bottom() - notice.height() + 1)
+        notice.move(max(area.left(), x), max(area.top(), y))
+        self.download_notice = notice
+        notice.show()
+        self.download_notice_timer.start(9500)
+
+    def download_buttons(self, path, *, dismiss=False):
+        def open_with(callback):
+            callback(path)
+            if dismiss:
+                self.close_download_notice()
+
+        actions = QHBoxLayout()
+        actions.addWidget(button("파일 열기", lambda: open_with(self.open_file), "downloadOpenFile"))
+        actions.addWidget(button("폴더 열기", lambda: open_with(self.open_folder), "downloadOpenFolder"))
+        return actions
+
+    def close_download_notice(self):
+        self.download_notice_timer.stop()
+        if self.download_notice is not None:
+            self.download_notice.close()
+            self.download_notice.deleteLater()
+            self.download_notice = None
 
     def open_folder(self, path):
         try:
@@ -1684,6 +2304,8 @@ class Controller(QObject):
 
     def perform(self, actions):
         self.stop_toy_chase()
+        self.stop_ball_play()
+        self.interrupt_icon_layout()
         if self.pet.wheel_running:
             self.stop_wheel()
             self.place()
@@ -1711,28 +2333,6 @@ class Controller(QObject):
         today = date.today().isoformat()
         if self.cfg["date"] != today:
             self.cfg.update(date=today, snacks=0, plays=0)
-
-    def care(self):
-        self.daily()
-        dialog = QDialog(self.chat)
-        dialog.setWindowTitle("모루 돌보기")
-        layout = QVBoxLayout(dialog)
-        stats = label("")
-        layout.addWidget(stats)
-
-        def refresh():
-            stats.setText(f"포만감 {self.cfg['fullness']} · 기분 {self.cfg['mood']}\n"
-                          f"일일 미션   간식 {min(1, self.cfg['snacks'])}/1 · 놀이 {min(2, self.cfg['plays'])}/2\n"
-                          f"모자 보상   {'보유' if self.cfg['hat'] else '미획득'}")
-
-        def act(action):
-            self.perform((action,))
-            refresh()
-
-        layout.addWidget(button("간식 주기", lambda: act(9)))
-        layout.addWidget(button("같이 놀기", lambda: act(21)))
-        refresh()
-        dialog.exec()
 
     def settings(self):
         self.record_pet_activity()
@@ -1895,6 +2495,8 @@ class Controller(QObject):
                         shortcuts[key.strip()] = value.strip()
 
         more_form.addRow(button("대화 단축어", edit_shortcuts))
+        add_check(more_form, "download_alerts", "다운로드 마중")
+        checks["download_alerts"].setToolTip("Windows 다운로드 폴더에 새 파일이 생기면 알려줘요.")
         layout.addWidget(more)
         controls = QHBoxLayout()
         controls.addStretch(1)
@@ -1911,6 +2513,7 @@ class Controller(QObject):
                 self.enable_voice_loop()
             return
         reindex = self.cfg["examples"] != checks["examples"].isChecked()
+        downloads_changed = self.cfg["download_alerts"] != checks["download_alerts"].isChecked()
         self.cfg.update({key: widget.isChecked() for key, widget in checks.items()})
         self.cfg.update(size=size.currentData(), volume=volume.value(), speak_rate=rate.value(),
                         speak_style=voice_style.currentData(), voice_capture=capture.currentData(),
@@ -1918,10 +2521,13 @@ class Controller(QObject):
         if reindex and not self.cfg["examples"] and self.current and self.current.path.is_relative_to(EXAMPLES):
             self.set_current(None)
         self.save()
+        if downloads_changed:
+            self.configure_downloads()
         self.record_pet_activity()
         screen = self.app.screenAt(self.pet.geometry().center()) or self.app.primaryScreen()
         self.pet.apply_window(self.cfg["size"], self.cfg["top"])
-        for furniture in (self.tower, self.wheel, self.toy):
+        self.stop_ball_play()
+        for furniture in (self.tower, self.wheel, self.toy, self.ball):
             shown, position = furniture.isVisible(), furniture.pos()
             furniture.configure(self.pet.scale, self.cfg["top"])
             if shown:
