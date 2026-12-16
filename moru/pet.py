@@ -91,6 +91,7 @@ class Pet(QWidget):
                                   timeout=self.doze_on_tower)
         self.sprites = self.load_sprites()
         self.motions = self.load_motions()
+        self.music_frame = None
         self.action_sheets = self.load_action_sheets()
         motion_assets = Path(__file__).parent / "assets" / "motion"
         self.right_walk = QPixmap(str(motion_assets / "walk-right.png"))
@@ -473,6 +474,10 @@ class Pet(QWidget):
             source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
             sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
             painter.drawPixmap(QRect(0, 4, 44, 39), sheet, source)
+            painter.restore()
+            return
+        if self.music_frame and not self.action and self.stage == "idle":
+            painter.drawPixmap(QRect(0, 4, 44, 39), *self.music_frame)
             painter.restore()
             return
         if self.action and self.stage == "idle":

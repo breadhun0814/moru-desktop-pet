@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata
+from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata, collect_submodules
 
 packaging = Path(SPECPATH)
 project = packaging.parent
@@ -25,7 +25,7 @@ analysis = Analysis(
     pathex=[str(project)],
     binaries=collect_dynamic_libs("vosk") + collect_dynamic_libs("_sounddevice_data") + collect_dynamic_libs("onnxruntime"),
     datas=data,
-    hiddenimports=["jwt.algorithms", "certifi"],
+    hiddenimports=["jwt.algorithms", "certifi"] + collect_submodules("winrt"),
     excludes=[
         "torch", "chromadb", "sentence_transformers", "transformers",
         "scipy", "sklearn", "matplotlib", "IPython",

@@ -2,7 +2,41 @@
 
 다른 PC에서 이어서 개발할 때는 공개 저장소의 `main`을 사용한다. **Windows v0.1.13** 배포 기준은 `v0.1.13` 태그로 확인할 수 있다. [저장소](https://github.com/breadhun0814/moru-desktop-pet) · [Windows v0.1.13 릴리스](https://github.com/breadhun0814/moru-desktop-pet/releases/tag/v0.1.13)
 
-## v0.1.13에서 이어서 작업하기
+## 최신 main · 음악 감상 모드
+
+**다른 PC에서는 main을 복제하고 [새 Windows PC에서 개발 시작](#새-windows-pc에서-개발-시작) 절차를 실행한다.** v0.1.13 릴리스의 EXE와 ZIP에는 아직 음악 기능이 없다. [개발용 소스 ZIP](https://github.com/breadhun0814/moru-desktop-pet/archive/refs/heads/main.zip)을 받았다면 전부 압축 해제하고 Setup-Moru.ps1이 있는 폴더에서 아래 설치 명령부터 시작한다. ZIP에는 Git 이력이 없으므로 다음 작업을 푸시할 계획이면 복제를 권장한다.
+
+이미 저장소와 가상 환경이 있는 PC에서는 먼저 `git status`로 로컬 변경을 확인하고 작업을 보존한 뒤 main에서 다음을 실행한다.
+
+```powershell
+git pull --ff-only origin main
+& .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-voice.txt
+& .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+& .\.venv\Scripts\python.exe -m moru
+```
+
+### 재현과 설정
+
+1. **우클릭 → 음악 감상 → 음악 감상 시작**으로 음악 없이 확인한다. **음악 모션 보기**에서 24개 중 개별 동작을 켜거나 끄고 저장한다. 리듬 동작 19개 중 하나 이상이 필요하다. 나머지 5개는 착용, 정리, 곡 변경, 일시정지 등의 전환이다. 음악 동작은 평소 70개 행동의 무작위 목록과 분리한다.
+2. **음악 감상 설정**의 자동 시작은 새 PC에서 기본으로 꺼져 있다. Chrome에서 유튜브를 시험할 때는 자동 시작과 **Chrome**을 체크하고 저장한다. 자동 시작을 체크하면 음악 모션도 켜진다. 상위 스위치를 끄면 자동 시작도 해제된다. 앱별 허용 목록은 이 PC의 설정에만 저장된다.
+3. 모루를 가구에서 내려놓고 재생을 5초 이상 유지한다. 재생 상태는 Windows 미디어 세션에서 받는다. 브라우저가 사이트를 구분하지 않으면 일반 영상에도 반응할 수 있다. 일시정지하면 갸웃한 뒤 기본 10초를 기다렸다가 헤드폰을 정리한다. 직접 중지한 경우 재생을 멈췄다가 다시 시작하거나 수동 시작한다.
+4. 감상 중 왼쪽 클릭으로 미니 플레이어를 연다. **기본**은 설정값이며 **감지**는 기본 출력에서 추정한 BPM이다. 마이크 입력을 쓰지 않는다. 앱 선택은 재생 감지에 적용되며 출력 분석에는 다른 앱 소리가 섞일 수 있다. 곡 정보와 재생 제어는 세션에서 지원해야 한다.
+
+### 파일과 검증
+
+- [music.py](moru/music.py)는 설정, 동작 선택, 미니 플레이어와 프레임 타이밍을 담당한다. [music_audio.py](moru/music_audio.py)는 Windows 미디어 세션 및 SoundCard 출력 분석을 담당한다. [main.py](moru/main.py)는 메뉴와 산책을 연결하고 [pet.py](moru/pet.py)는 현재 프레임을 그린다. 모니터 스레드에서 SoundCard를 WinRT 초기화보다 먼저 불러오는 순서를 유지한다.
+- [도트 제작 코드](art-source/music/draw_music.py)로 [앱 리소스](moru/assets/music)를 재생성한다. 71~94번 각각 128×112 픽셀, 4열×8행, 32프레임이다. 팔레트 PNG 24장과 음표 PNG 19장이 있다. [GIF](art-source/music/all.gif)와 [오프라인 미리보기](art-source/music/index.html)는 해당 시안의 기록이다. HTML은 내려받은 후 로컬 브라우저에서 연다.
+- 도트를 편집할 때만 가상 환경에 Pillow를 설치한다. 아래 검사는 파일을 변경하지 않는다. 다시 그릴 때는 마지막 명령에서 `--check`를 뺀다. 미리보기 GIF와 HTML은 자동 갱신되지 않는다.
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip install Pillow==13.0.0
+& .\.venv\Scripts\python.exe .\art-source\music\draw_music.py --check
+```
+
+- [음악 테스트](tests/test_music.py)를 포함한 자동 테스트 44개 통과. 합성 신호 75·100·120·150 BPM 및 약한 신호에서 기본값 복귀를 시험했다. 개발 PC의 실제 Chrome 세션에서는 재생, 5초 후 착용, 리듬 동작, 일시정지, 재개를 확인했다. Windows 테스트 플레이어에서는 종료 후 정리까지 확인했다.
+- **다음 확인 사항**은 다른 물리 PC에서의 새 설치, 실제 곡의 박자 정확도, Spotify·Edge의 앱별 제어, 음악 기능을 포함한 EXE 빌드와 실행이다. 이전 실기 테스트에서 출력이 작을 때 잡음을 박자로 읽던 문제를 줄이기 위해 약한 신호는 기본 BPM을 쓰도록 했다. 실시간 감지 테스트에서는 미니 플레이어가 기본값을 보여주는지 꼭 구분한다.
+
+## v0.1.13 배포 기록
 
 - 새 PC에서 아래 개발 환경 설치 절차를 따른다. 배포본과 같은 상태를 재현하려면 복제 후 `git switch --detach v0.1.13`을 실행한다. 추가 개발은 최신 main에서 새 브랜치를 만들어 시작한다.
 - **우클릭 → 행동**에는 5개씩 14개 그룹이 있다. 30초 대기 후 자동 산책을 확인할 때는 대화창과 메뉴를 닫고 가구에서 내려놓는다. `Controller.choose_roaming_action`은 전체 번호를 섞어 하나씩 꺼내며 새 순환의 첫 동작이 직전 동작과 같지 않게 한다. 포탈과 수동 실행은 별도다.
@@ -56,7 +90,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-Moru.ps1 -Voice
 
 `--chat`을 빼면 바탕화면에 캐릭터만 띄운다. 개발 중에는 콘솔에서 실행하면 시작 오류를 바로 볼 수 있다. `Start-Moru.cmd`로도 실행할 수 있다. 이전 버전이 떠 있으면 트레이 메뉴의 **종료**를 눌러 단축키 충돌과 캐릭터 중복을 피한다.
 
-실행만 필요한 경우에는 릴리스의 EXE를 열거나 포터블 ZIP을 압축 해제한 다음 `Moru.exe`를 실행한다. 포터블의 `_internal` 폴더를 실행 파일과 함께 유지한다.
+음악 기능이 필요 없는 경우에는 v0.1.13 릴리스의 EXE를 열거나 포터블 ZIP을 압축 해제한 다음 `Moru.exe`를 실행한다. 포터블의 `_internal` 폴더를 실행 파일과 함께 유지한다.
 
 ## 주요 소스
 

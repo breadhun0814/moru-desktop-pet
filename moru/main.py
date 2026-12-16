@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from .alarms import alarm_timestamp, next_occurrence, parse_alarm
 from .ball_motion import BallRoll
+from .music import Music
 from .cat_tower import CatBall, CatHammock, CatTeaser, CatTower, CatTunnel, CatWheel
 from .chatgpt import ChatGPTError, Subscription
 from .desktop_layout import DesktopLayoutError, IconMove, desktop_monitor_device, plan_desktop_move, place_desktop_icon
@@ -858,7 +859,7 @@ class Controller(QObject):
         self.refresh_chatgpt_hint()
         self.chat.submitted.connect(self.submit)
         self.pet.context.connect(self.open_menu)
-        self.pet.tapped.connect(lambda: self.pet.play((37,)))
+        self.pet.tapped.connect(lambda: self.music.tap())
         self.pet.moved.connect(self.remember_position)
         self.pet.dropped.connect(self.drop)
         self.pet.files_dropped.connect(self.play_dropped_files)
@@ -872,6 +873,7 @@ class Controller(QObject):
         self.speech = None
         self.focus_until = None
         self.focus_timer = QTimer(self, interval=250, timerType=Qt.PreciseTimer, timeout=self.focus_tick)
+        self.music = Music(self)
         self.menu = self.build_menu()
         self.tray = QSystemTrayIcon(self.pet_icon(), self)
         self.tray.setToolTip("모루 · 클릭하면 다시 표시")
@@ -926,7 +928,7 @@ class Controller(QObject):
         self.app.aboutToQuit.connect(self.jobs.close)
 
     def load(self):
-        defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True, download_alerts=True,
+        defaults = dict(music={}, size=3, top=True, volume=50, examples=False, vosk="", random_actions=True, download_alerts=True,
                         chat_opacity=100, chat_width=CHAT_WIDTH, chat_height=CHAT_HEIGHT, chat_always_on_top=True,
                         file_search_order="name",
                         voice_enabled=True, voice_device="", voice_autosend=False, voice_capture="push",
@@ -1029,6 +1031,7 @@ class Controller(QObject):
         self.tunnel_action = playground.addAction("터널 놀이")
         self.tunnel_action.setCheckable(True)
         self.tunnel_action.toggled.connect(self.toggle_tunnel)
+        self.music.menu(menu)
         self.prank_action = menu.addAction("장난꾸러기 모드")
         self.prank_action.setCheckable(True)
         self.prank_action.toggled.connect(self.toggle_prank)
@@ -1962,6 +1965,7 @@ class Controller(QObject):
     def hide_pet(self):
         if not self.pet.isVisible():
             return
+        self.music.finish()
         self.chat.hide()
         self.close_download_notice()
         self.stop_voice_session()
@@ -2000,7 +2004,7 @@ class Controller(QObject):
             self.open_chat()
 
     def schedule_random(self):
-        if (self.cfg["random_actions"] and not self.furniture_in_use() and not self.toy_follow.isActive()
+        if (self.cfg["random_actions"] and not self.music.active and not self.furniture_in_use() and not self.toy_follow.isActive()
                 and not self.ball_timer.isActive() and self.tunnel_trip is None and self.portal_trip is None
                 and not self.manual_walk):
             self.random_timer.start(ROAM_IDLE_MS)
@@ -2014,7 +2018,7 @@ class Controller(QObject):
         self.schedule_random()
 
     def can_roam(self):
-        return (self.cfg["random_actions"] and self.pet.isVisible() and not self.focus_until and not self.furniture_in_use()
+        return (self.cfg["random_actions"] and not self.music.active and self.pet.isVisible() and not self.focus_until and not self.furniture_in_use()
                 and not self.toy_follow.isActive() and not self.ball_timer.isActive() and self.icon_trip is None
                 and self.tunnel_trip is None and self.portal_trip is None and not self.manual_walk
                 and not self.chat.isVisible() and not self.menu.isVisible() and not self.tray_menu.isVisible()
@@ -3488,6 +3492,7 @@ class Controller(QObject):
             size.addItem(title, scale)
         size.setCurrentIndex(size.findData(self.cfg["size"]))
         pet_form.addRow("모루 크기", size)
+        pet_form.addRow(button("음악 감상 설정", lambda: self.music.edit(parent=dialog)))
         layout.addWidget(pet)
 
         conversation = QGroupBox("대화와 소리")
