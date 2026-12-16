@@ -1,10 +1,10 @@
 # 모루 개발 인수인계서
 
-다른 PC에서 이어서 개발할 때는 공개 저장소의 `main`을 사용한다. **Windows v0.1.13** 배포 기준은 `v0.1.13` 태그로 확인할 수 있다. [저장소](https://github.com/breadhun0814/moru-desktop-pet) · [Windows v0.1.13 릴리스](https://github.com/breadhun0814/moru-desktop-pet/releases/tag/v0.1.13)
+다른 PC에서 이어서 개발할 때는 공개 저장소의 `main`을 사용한다. **Windows v0.1.14** 배포 기준은 `v0.1.14` 태그로 확인할 수 있다. [저장소](https://github.com/breadhun0814/moru-desktop-pet) · [Windows v0.1.14 릴리스](https://github.com/breadhun0814/moru-desktop-pet/releases/tag/v0.1.14)
 
-## 최신 main · 음악 감상 모드
+## v0.1.14 · 음악 감상 모드
 
-**다른 PC에서는 main을 복제하고 [새 Windows PC에서 개발 시작](#새-windows-pc에서-개발-시작) 절차를 실행한다.** v0.1.13 릴리스의 EXE와 ZIP에는 아직 음악 기능이 없다. [개발용 소스 ZIP](https://github.com/breadhun0814/moru-desktop-pet/archive/refs/heads/main.zip)을 받았다면 전부 압축 해제하고 Setup-Moru.ps1이 있는 폴더에서 아래 설치 명령부터 시작한다. ZIP에는 Git 이력이 없으므로 다음 작업을 푸시할 계획이면 복제를 권장한다.
+**다른 PC에서는 main을 복제하고 [새 Windows PC에서 개발 시작](#새-windows-pc에서-개발-시작) 절차를 실행한다.** v0.1.14 릴리스의 EXE와 ZIP에 음악 기능이 포함됐다. 동일한 소스는 `git switch --detach v0.1.14`로 확인한다. [개발용 소스 ZIP](https://github.com/breadhun0814/moru-desktop-pet/archive/refs/heads/main.zip)을 받았다면 전부 압축 해제하고 Setup-Moru.ps1이 있는 폴더에서 아래 설치 명령부터 시작한다. ZIP에는 Git 이력이 없으므로 다음 작업을 푸시할 계획이면 복제를 권장한다.
 
 이미 저장소와 가상 환경이 있는 PC에서는 먼저 `git status`로 로컬 변경을 확인하고 작업을 보존한 뒤 main에서 다음을 실행한다.
 
@@ -34,7 +34,8 @@ git pull --ff-only origin main
 ```
 
 - [음악 테스트](tests/test_music.py)를 포함한 자동 테스트 44개 통과. 합성 신호 75·100·120·150 BPM 및 약한 신호에서 기본값 복귀를 시험했다. 개발 PC의 실제 Chrome 세션에서는 재생, 5초 후 착용, 리듬 동작, 일시정지, 재개를 확인했다. Windows 테스트 플레이어에서는 종료 후 정리까지 확인했다.
-- **다음 확인 사항**은 다른 물리 PC에서의 새 설치, 실제 곡의 박자 정확도, Spotify·Edge의 앱별 제어, 음악 기능을 포함한 EXE 빌드와 실행이다. 이전 실기 테스트에서 출력이 작을 때 잡음을 박자로 읽던 문제를 줄이기 위해 약한 신호는 기본 BPM을 쓰도록 했다. 실시간 감지 테스트에서는 미니 플레이어가 기본값을 보여주는지 꼭 구분한다.
+- **v0.1.14 배포 검증**은 같은 Windows PC에서 단일 EXE와 새로 압축을 푼 포터블 앱을 각각 별도 사용자 설정으로 실행했다. 두 앱의 버전과 내장 Python·Qt, 대화창을 확인했다. `--music-preview` 옵션으로 음악 감상 설정 창을 열어 세 프레임이 서로 다른 것을 확인했다. 기본 행동 70장과 음악 시트 43장은 두 패키지 모두 저장소 원본과 일치했다. 배포판에서 실제 스트리밍 서비스 연동은 별도 검증이 필요하다.
+- **다음 확인 사항**은 다른 물리 PC에서의 새 설치, 실제 곡의 박자 정확도, Spotify·Edge의 앱별 제어다. 이전 실기 테스트에서 출력이 작을 때 잡음을 박자로 읽던 문제를 줄이기 위해 약한 신호는 기본 BPM을 쓰도록 했다. 실시간 감지 테스트에서는 미니 플레이어가 기본값을 보여주는지 꼭 구분한다.
 
 ## v0.1.13 배포 기록
 
@@ -90,7 +91,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-Moru.ps1 -Voice
 
 `--chat`을 빼면 바탕화면에 캐릭터만 띄운다. 개발 중에는 콘솔에서 실행하면 시작 오류를 바로 볼 수 있다. `Start-Moru.cmd`로도 실행할 수 있다. 이전 버전이 떠 있으면 트레이 메뉴의 **종료**를 눌러 단축키 충돌과 캐릭터 중복을 피한다.
 
-음악 기능이 필요 없는 경우에는 v0.1.13 릴리스의 EXE를 열거나 포터블 ZIP을 압축 해제한 다음 `Moru.exe`를 실행한다. 포터블의 `_internal` 폴더를 실행 파일과 함께 유지한다.
+실행만 필요한 경우에는 v0.1.14 릴리스의 EXE를 열거나 포터블 ZIP을 압축 해제한 다음 `Moru.exe`를 실행한다. 포터블의 `_internal` 폴더를 실행 파일과 함께 유지한다.
 
 ## 주요 소스
 
@@ -113,7 +114,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-Moru.ps1 -Voice
 
 - **파일명 검색과 행동**은 **내 PC** 모드에서 실행된다. 구독 연결이나 로컬 LLM 설치 없이 쓸 수 있다.
 - **마이크 인식**은 모루의 **마이크 설정**에서 Whisper 또는 Vosk 팩을 설치한 다음 입력 장치를 고른다. Windows의 데스크톱 앱 마이크 접근도 켜져 있어야 한다.
-- **답변 읽기**는 **설정 → 대화와 소리**에서 켠다. v0.1.13 EXE와 ZIP에는 Supertonic 3의 한국어 읽기에 사용하는 음성 팩이 들어 있다. 소스 실행에서도 아래의 다운로드를 완료한 뒤 PowerShell에 `$env:MORU_NATURAL_VOICE_PATH = (Resolve-Path .\.models\supertonic-3-ko).Path`를 설정하면 해당 콘솔에서 읽을 수 있다. **음성 미리 듣기**로 확인한다.
+- **답변 읽기**는 **설정 → 대화와 소리**에서 켠다. v0.1.14 EXE와 ZIP에는 Supertonic 3의 한국어 읽기에 사용하는 음성 팩이 들어 있다. 소스 실행에서도 아래의 다운로드를 완료한 뒤 PowerShell에 `$env:MORU_NATURAL_VOICE_PATH = (Resolve-Path .\.models\supertonic-3-ko).Path`를 설정하면 해당 콘솔에서 읽을 수 있다. **음성 미리 듣기**로 확인한다.
 - **설정과 계정**은 기본적으로 `%LOCALAPPDATA%\Moru`에 있다. ChatGPT 연결 정보는 Windows 사용자 범위 DPAPI를 사용하므로 새 PC에서는 브라우저 승인을 다시 진행한다. `settings.json`을 옮기더라도 기존 PC의 마이크 장치명과 음성 팩 경로는 새 PC에서 다시 고른다. 공개 저장소에 사용자 설정, 로그인 정보, 개인 파일은 커밋하지 않는다.
 - 일정, 알람 예약, 앱별 알림 선택은 `settings.json`에 보관한다. 다른 PC로 옮길 때 이 파일을 백업해 복사할 수 있다. Windows가 부여한 알림 접근 권한은 새 PC에서 다시 설정한다.
 

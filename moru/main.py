@@ -3896,7 +3896,9 @@ def main():
     app.setApplicationName("Moru")
     app.setFont(QFont("맑은 고딕", 10))
     controller = Controller(app, demo_icons="--demo-icons" in sys.argv)
-    if "--chat" in sys.argv:
+    if "--music-preview" in sys.argv:
+        QTimer.singleShot(0, lambda: controller.music.edit(True))
+    elif "--chat" in sys.argv:
         controller.open_chat()
     return app.exec()
 
