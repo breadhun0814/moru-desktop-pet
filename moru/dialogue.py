@@ -13,7 +13,7 @@ from langsmith import tracing_context
 from .filename_embeddings import FilenameEmbeddings
 from .library import (
     Cancelled, Candidate, Document, Passage, check, copy_to_desktop, desktop_path,
-    FILENAME_RESULT_LIMIT, evidence, filename_order, find_on_drives, query_has_filename, read_doc, scan, search_filenames, verify,
+    FILENAME_RESULT_LIMIT, evidence, file_search_order, find_on_drives, query_has_filename, read_doc, scan, search_filenames, verify,
 )
 
 ACTIONS = (
@@ -23,6 +23,12 @@ ACTIONS = (
     "꼬리 쫓기", "엉덩이춤", "문워크", "박수 춤", "북 치기", "공연 끝 인사", "아이콘 툭 치기",
     "머리에 올리기", "아이콘 위에 앉기", "뒤에 숨기기", "제자리로 돌려놓기", "말풍선 대답", "귀 쫑긋",
     "하트 위로", "집중 시간에 책 읽기", "미션 완료 폭죽",
+    "꽃향기 킁킁", "소리 쪽으로 귀 돌리기", "반딧불 따라보기", "돋보기 들여다보기", "커튼 뒤에서 빼꼼",
+    "별자리 바라보기", "종이비행기 날리기", "종이배 띄우기", "털실 풀기", "도미노 쓰러뜨리기",
+    "팽이 돌리기", "연 날리기", "한쪽 눈 윙크", "장난스럽게 메롱", "볼 빵빵하게 부풀리기",
+    "조용히 쉿", "생각하다 번뜩", "못 본 척 곁눈질", "실로폰 두드리기", "사진 찍기",
+    "화분에 물 주기", "봉투 열기", "작은 등 켜기", "우산 펼치기", "앞발 접고 식빵 자세",
+    "옆으로 데굴", "깜짝 뒤로 한 발", "낮은 턱에서 내려오기", "발끝으로 살짝 일어서기", "담요 끌어 덮기",
 )
 ALIASES = {
     "춤춰": 26, "춤추": 26, "인사해": 30, "돌려주": 35, "돌려놔": 35, "걷자": 1,
@@ -52,6 +58,9 @@ class Result:
     candidates: tuple[Candidate, ...] = ()
     passages: tuple[Passage, ...] = ()
     actions: tuple[int, ...] = ()
+    has_more: bool = False
+    offset: int = 0
+    search_order: str = "name"
 
 
 def cat_speech(message):
@@ -154,6 +163,9 @@ class GraphState(TypedDict, total=False):
     excluded: tuple
     fresh_roots: tuple
     filename_embeddings: FilenameEmbeddings | None
+    seen_paths: frozenset[Path]
+    search_order: str
+    force_choice: bool
 
 
 def interpret(state):
@@ -164,7 +176,8 @@ def route(state):
     command = state["command"]
     if command.kind in {"action", "greet", "chat"}:
         return "pet"
-    if state.get("selected") or (state.get("current") and (command.refer or not command.query or command.kind == "question")):
+    if state.get("selected") or (not state.get("force_choice") and state.get("current")
+                                 and (command.refer or not command.query or command.kind == "question")):
         return "execute"
     return "retrieve"
 
@@ -172,32 +185,48 @@ def route(state):
 def retrieve(state):
     command = state["command"]
     docs = state["docs"].values()
+    seen = state.get("seen_paths", frozenset())
+    order = state.get("search_order", "name")
+    has_more = False
     if not command.query or command.refer or command.kind == "question":
-        recent = sorted(docs, key=lambda doc: (-doc.modified, str(doc.path)))[:FILENAME_RESULT_LIMIT]
-        candidates = [Candidate(doc, None, 0) for doc in recent]
+        recent = sorted((Candidate(doc, None, 0) for doc in docs if doc.path not in seen),
+                        key=lambda item: file_search_order(item, "size" if order == "size" else "date"))
+        has_more = len(recent) > FILENAME_RESULT_LIMIT
+        candidates = recent[:FILENAME_RESULT_LIMIT]
     else:
-        candidates = search_filenames(docs, command.query, state["cancel"])
-        if len(candidates) < FILENAME_RESULT_LIMIT and state.get("drives"):
+        limit = FILENAME_RESULT_LIMIT + 1
+        options = dict(limit=limit, seen=seen, order=order)
+        current_index = state.get("fresh_roots", ())
+        if order != "name" and current_index:
+            candidates = find_on_drives(command.query, current_index, (), state["cancel"], **options)
+        else:
+            candidates = search_filenames(docs, command.query, state["cancel"], **options)
+        if (order != "name" or len(candidates) < limit) and state.get("drives"):
             if state.get("progress"):
                 state["progress"]("broader")
-            if not candidates or candidates[0].score < 100:
-                candidates += find_on_drives(command.query, state.get("fresh_roots", ()), (), state["cancel"])
-            candidates += find_on_drives(command.query, state["drives"], state.get("excluded", ()), state["cancel"])
+            if order == "name" and (seen or not candidates or candidates[0].score < 100 or len(candidates) == FILENAME_RESULT_LIMIT):
+                candidates += find_on_drives(command.query, current_index, (), state["cancel"], **options)
+            candidates += find_on_drives(command.query, state["drives"], state.get("excluded", ()), state["cancel"], **options)
             merged = {item.doc.path: item for item in candidates}
-            candidates = sorted(merged.values(), key=filename_order)[:FILENAME_RESULT_LIMIT]
+            candidates = sorted(merged.values(), key=lambda item: file_search_order(item, order))
+        has_more = len(candidates) > FILENAME_RESULT_LIMIT
+        candidates = candidates[:FILENAME_RESULT_LIMIT]
         semantic = state.get("filename_embeddings")
         remaining = FILENAME_RESULT_LIMIT - len(candidates)
-        if command.kind == "find" and remaining and semantic and not semantic.failed:
+        if command.kind == "find" and order == "name" and remaining and semantic and not semantic.failed:
             if state.get("progress"):
                 state["progress"]("semantic")
             indexed = state["docs"] or scan((), {}, state["cancel"], metadata_roots=state.get("fresh_roots", ()))
             candidates += semantic.search(indexed.values(), command.query,
-                                          {item.doc.path for item in candidates}, remaining, state["cancel"])
+                                          seen.union(item.doc.path for item in candidates), remaining, state["cancel"])
     check(state["cancel"])
     if not candidates:
+        if seen:
+            return {"result": Result("empty", "이 검색에서 더 찾은 파일은 없어요.")}
         return {"result": Result("empty", "찾은 파일이 없어요. 파일명의 일부나 확장자를 입력해 다시 찾아보세요.")}
-    if len(candidates) > 1 or command.kind == "find":
-        return {"result": Result("choice", f"파일명이 가까운 파일 {len(candidates)}개예요. 사용할 파일을 골라 주세요.", candidates=tuple(candidates))}
+    if len(candidates) > 1 or command.kind == "find" or seen or state.get("force_choice"):
+        return {"result": Result("choice", f"파일명이 가까운 파일 {len(candidates)}개예요. 사용할 파일을 골라 주세요.",
+                                 candidates=tuple(candidates), has_more=has_more, offset=len(seen), search_order=order)}
     return {"selected": candidates[0].doc}
 
 

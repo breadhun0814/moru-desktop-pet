@@ -22,6 +22,7 @@ SEARCH_EXTENSIONS = TEXT_EXTENSIONS | {
     ".mp4", ".mov", ".mkv", ".avi", ".mp3", ".wav", ".flac", ".zip", ".7z", ".rar", ".lnk",
 }
 FILENAME_RESULT_LIMIT = 10
+FILE_SEARCH_ORDERS = {"name": "이름 기준", "date": "수정 날짜 기준", "size": "용량 기준"}
 SKIP_DIRECTORIES = {".git", ".venv", "node_modules", "__pycache__", ".cache", "appdata",
                     "$recycle.bin", "system volume information", ".codex", ".ollama", ".npm",
                     ".nuget", ".gradle", "site-packages"}
@@ -298,30 +299,40 @@ def filename_order(item):
     return -item.score, normalize(item.doc.path.name), normalize(item.doc.path)
 
 
-def search_filenames(docs, query, cancel):
+def file_search_order(item, order):
+    if order == "date":
+        return (-item.doc.modified, *filename_order(item))
+    if order == "size":
+        return (-item.doc.size, *filename_order(item))
+    return filename_order(item)
+
+
+def search_filenames(docs, query, cancel, *, limit=FILENAME_RESULT_LIMIT, seen=(), order="name"):
     score = filename_scorer(query)
 
     def candidates():
         for doc in docs:
             check(cancel)
             relevance = score(doc.path.name)
-            if relevance and doc.path.is_file():
+            if relevance and doc.path not in seen and doc.path.is_file():
                 yield Candidate(doc, None, relevance)
 
-    return nsmallest(FILENAME_RESULT_LIMIT, candidates(), key=filename_order)
+    return nsmallest(limit, candidates(), key=lambda item: file_search_order(item, order))
 
 
-def find_on_drives(query, drives, excluded, cancel):
+def find_on_drives(query, drives, excluded, cancel, *, limit=FILENAME_RESULT_LIMIT, seen=(), order="name"):
     score = filename_scorer(query)
 
     def candidates():
         for path in walk_files(drives, cancel, excluded=excluded, matches=score):
+            if path in seen:
+                continue
             try:
                 yield Candidate(file_entry(path), None, score(path.name))
             except OSError:
                 continue
 
-    return nsmallest(FILENAME_RESULT_LIMIT, candidates(), key=filename_order)
+    return nsmallest(limit, candidates(), key=lambda item: file_search_order(item, order))
 
 
 def query_has_filename(query):

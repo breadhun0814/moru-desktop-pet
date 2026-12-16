@@ -16,6 +16,10 @@ STAGE = {"attention": "!", "search": "▦", "choice": "?", "copy": "▤",
 
 ACTION_DURATION = {2: 19, 3: 19, 8: 50, 12: 19, 13: 42, 17: 19, 24: 19, 25: 38, 38: 38}
 ACTION_FRAMES = {8: 32, 13: 20, 25: 24, 38: 24}
+# The 24-frame series holds the first and last poses longer than the middle frames.
+CLASSIC_ACTIONS = range(41, 71)
+ACTION_FRAMES.update(dict.fromkeys(CLASSIC_ACTIONS, 24))
+ACTION_DURATION.update(dict.fromkeys(CLASSIC_ACTIONS, 34))
 LANDING_FRAMES = 12
 LANDING_TICKS_PER_FRAME = 2
 LANDING_CONTACT_FRAME = 4
@@ -474,7 +478,11 @@ class Pet(QWidget):
         if self.action and self.stage == "idle":
             elapsed = self.frame + self.subframe / 4
             count = ACTION_FRAMES.get(self.action, 16)
-            index = min(count - 1, int(count * elapsed / max(1, self.duration)))
+            if self.action in CLASSIC_ACTIONS:
+                # Four 16 ms timer ticks per logical frame. Preview timing: 150 / 72 / 460 ms.
+                index = min(count - 1, max(0, 1 + int((elapsed * 64 - 150) // 72)))
+            else:
+                index = min(count - 1, int(count * elapsed / max(1, self.duration)))
             source = QRect((index % 4) * 128, (index // 4) * 112, 128, 112)
             sprites = self.right_walk if self.action == 1 and self.direction > 0 else self.action_sheets[self.action]
             if self.action == 2 and self.direction > 0:

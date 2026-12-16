@@ -1,6 +1,15 @@
 # 모루 개발 인수인계서
 
-다른 PC에서 이어서 개발할 때는 공개 저장소의 `main`을 사용한다. **Windows v0.1.12** 배포 기준은 `v0.1.12` 태그로 확인할 수 있다. [저장소](https://github.com/breadhun0814/moru-desktop-pet) · [Windows v0.1.12 릴리스](https://github.com/breadhun0814/moru-desktop-pet/releases/tag/v0.1.12)
+다른 PC에서 이어서 개발할 때는 공개 저장소의 `main`을 사용한다. **Windows v0.1.13** 배포 기준은 `v0.1.13` 태그로 확인할 수 있다. [저장소](https://github.com/breadhun0814/moru-desktop-pet) · [Windows v0.1.13 릴리스](https://github.com/breadhun0814/moru-desktop-pet/releases/tag/v0.1.13)
+
+## v0.1.13에서 이어서 작업하기
+
+- 새 PC에서 아래 개발 환경 설치 절차를 따른다. 배포본과 같은 상태를 재현하려면 복제 후 `git switch --detach v0.1.13`을 실행한다. 추가 개발은 최신 main에서 새 브랜치를 만들어 시작한다.
+- **우클릭 → 행동**에는 5개씩 14개 그룹이 있다. 30초 대기 후 자동 산책을 확인할 때는 대화창과 메뉴를 닫고 가구에서 내려놓는다. `Controller.choose_roaming_action`은 전체 번호를 섞어 하나씩 꺼내며 새 순환의 첫 동작이 직전 동작과 같지 않게 한다. 포탈과 수동 실행은 별도다.
+- [41~70번 편집 원본](art-source/classic-41-70)과 [GIF](art-source/classic-41-70/preview.gif)를 함께 보관한다. Aseprite의 3개 레이어를 합쳐 투명 PNG로 내보낼 때 프레임 128×112, 4열×6행, 간격 0, 24프레임 순서로 저장한다. 앱은 `moru/assets/actions/41.png`부터 `70.png`까지 사용한다. 편집용 6열 미리보기 시트와 열 수가 다르다.
+- 번호는 `moru/dialogue.py`의 ACTIONS 순서와 일치한다. 새 행동은 끝에 추가하고 `moru/pet.py`의 프레임 수와 시간을 함께 지정한다. 기존 번호는 특수 동작과 연결되어 있다. 반쯤 감긴 눈, 짙은 오른쪽 귀, 낮은 꼬리, 앞발 중복과 착지 후 발 고정을 확인한다.
+- **내 PC**에서 21개 이상 일치하는 파일명으로 검색하고 다음 두 페이지와 이전 페이지를 확인한다. 이름·수정 날짜·용량 정렬 변경 후 항목 선택과 실제 경로를 대조한다. 대화창의 **창 설정**에서 위에 표시, 불투명도, 크기를 바꾼 뒤 재실행해 확인한다. 체크 표시 리소스는 `moru/assets/ui`에 있다.
+- 자동 테스트 40개가 통과했다. 동일 Windows PC에서 단일 EXE와 포터블 ZIP을 각각 격리된 새 프로필로 실행해 모루 창과 내장 Python·Qt, 버전 0.1.13을 확인했다. 소스에서 격리된 Qt 환경으로 140회 무작위 선택, 신규 메뉴 30개 실행, 검토본 대비 720프레임 일치를 확인했다. 실제 별도 PC의 화면 배율, 마이크, 구독 로그인과 알림 권한은 해당 PC에서 확인한다. 기존 PC의 계정 토큰이나 설정 폴더는 복사하지 않는다.
 
 ## v0.1.12에서 바뀐 점
 
@@ -27,7 +36,7 @@
 - 우클릭 메뉴에서 **돌보기 · 일일 미션** 버튼을 제거했다.
 - **설정 → 캐릭터 → 모루 크기**는 5단계다. 모루 크기와 놀이터 물건의 마지막 드래그 위치는 앱 설정에 저장된다.
 - **설정 → 대화와 소리**에서 **계속 말하기**를 고르면 **듣기 시작/중지**가 있다. 모루 우클릭 메뉴에서 음성 바로가기를 뺐고, 대화창의 마이크와 트레이 음성 메뉴는 사용할 수 있다. 모루 일기 메뉴와 저장 설정은 앱 화면에서 제거했다.
-- 파일명 검색은 최대 10개를 번호와 가로 구분선이 있는 한 줄 목록으로 보여준다. 각 줄 오른쪽의 작은 **선택**으로 대상을 고르면 전체 경로와 파일 작업 버튼이 나온다. 파일명이 길 때는 가운데가 줄임표로 표시되며, 이름 위에 마우스를 올리면 전체 파일명을 볼 수 있다.
+- 파일명 검색은 페이지당 최대 10개를 번호와 가로 구분선이 있는 한 줄 목록으로 보여준다. 각 줄 오른쪽의 작은 **선택**으로 대상을 고르면 전체 경로와 파일 작업 버튼이 나온다. 파일명이 길 때는 가운데가 줄임표로 표시되며, 이름 위에 마우스를 올리면 전체 파일명을 볼 수 있다.
 - 내장 한국어 목소리는 문단 사이의 쉼을 두고, 링크와 강조 표시는 읽을 문장으로 정리한다. 코드 블록은 답변에 표시하며 음성으로 읽지 않는다.
 
 ## 새 Windows PC에서 개발 시작
@@ -54,7 +63,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-Moru.ps1 -Voice
 | 파일 | 역할 |
 | --- | --- |
 | [moru/main.py](moru/main.py) | 앱 시작, 우클릭·트레이 메뉴, 말풍선 대화창과 설정, 음성 세션, 캡처 도구 열기 |
-| [moru/pet.py](moru/pet.py) · [moru/assets/](moru/assets/) | 캐릭터 표시, 40가지 행동, 산책, 드래그와 착지, 파일·아이콘 장난 |
+| [moru/pet.py](moru/pet.py) · [moru/assets/](moru/assets/) | 캐릭터 표시, 70가지 행동, 산책, 드래그와 착지, 파일·아이콘 장난 |
 | [moru/cat_tower.py](moru/cat_tower.py) · [moru/ball_motion.py](moru/ball_motion.py) | 놀이터 도트 그림, 창 드래그, 캣휠 회전, 공의 감속과 반사 |
 | [moru/desktop_layout.py](moru/desktop_layout.py) | Windows 탐색기 아이콘 조회와 배치, 모니터 범위, 점유 확인 |
 | [moru/downloads.py](moru/downloads.py) | 다운로드 폴더 스냅샷, 임시 파일 구분, 새 파일의 안정 여부 판단 |
@@ -70,7 +79,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-Moru.ps1 -Voice
 
 - **파일명 검색과 행동**은 **내 PC** 모드에서 실행된다. 구독 연결이나 로컬 LLM 설치 없이 쓸 수 있다.
 - **마이크 인식**은 모루의 **마이크 설정**에서 Whisper 또는 Vosk 팩을 설치한 다음 입력 장치를 고른다. Windows의 데스크톱 앱 마이크 접근도 켜져 있어야 한다.
-- **답변 읽기**는 **설정 → 대화와 소리**에서 켠다. v0.1.12 EXE와 ZIP에는 Supertonic 3의 한국어 읽기에 사용하는 음성 팩이 들어 있다. 소스 실행에서도 아래의 다운로드를 완료한 뒤 PowerShell에 `$env:MORU_NATURAL_VOICE_PATH = (Resolve-Path .\.models\supertonic-3-ko).Path`를 설정하면 해당 콘솔에서 읽을 수 있다. **음성 미리 듣기**로 확인한다.
+- **답변 읽기**는 **설정 → 대화와 소리**에서 켠다. v0.1.13 EXE와 ZIP에는 Supertonic 3의 한국어 읽기에 사용하는 음성 팩이 들어 있다. 소스 실행에서도 아래의 다운로드를 완료한 뒤 PowerShell에 `$env:MORU_NATURAL_VOICE_PATH = (Resolve-Path .\.models\supertonic-3-ko).Path`를 설정하면 해당 콘솔에서 읽을 수 있다. **음성 미리 듣기**로 확인한다.
 - **설정과 계정**은 기본적으로 `%LOCALAPPDATA%\Moru`에 있다. ChatGPT 연결 정보는 Windows 사용자 범위 DPAPI를 사용하므로 새 PC에서는 브라우저 승인을 다시 진행한다. `settings.json`을 옮기더라도 기존 PC의 마이크 장치명과 음성 팩 경로는 새 PC에서 다시 고른다. 공개 저장소에 사용자 설정, 로그인 정보, 개인 파일은 커밋하지 않는다.
 - 일정, 알람 예약, 앱별 알림 선택은 `settings.json`에 보관한다. 다른 PC로 옮길 때 이 파일을 백업해 복사할 수 있다. Windows가 부여한 알림 접근 권한은 새 PC에서 다시 설정한다.
 

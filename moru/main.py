@@ -17,11 +17,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QFileInfo, QFileSystemWatcher, QLocale, QPoint, QRect, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal, QObject
+from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QFileInfo, QFileSystemWatcher, QLocale, QPoint, QRect, QSignalBlocker, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal, QObject
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPalette, QTextOption, QWindow
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
-    QLabel, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTextEdit,
+    QLabel, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QTextEdit,
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
@@ -33,7 +33,7 @@ from .desktop_layout import DesktopLayoutError, IconMove, desktop_monitor_device
 from .dialogue import ACTIONS, Command, Result, build_graph, cat_speech, invoke, parse, pet_reply
 from .downloads import DownloadTracker, read_downloads
 from .filename_embeddings import FilenameEmbeddings, model_pack
-from .library import Cancelled, check, downloads_path, local_drives, personal_folders, scan, system_search_exclusions
+from .library import FILE_SEARCH_ORDERS, Cancelled, check, downloads_path, local_drives, personal_folders, scan, system_search_exclusions
 from .natural_speech import MODEL_URL as NATURAL_MODEL_URL, PACK_NAME as NATURAL_PACK_NAME, NaturalSpeech
 from .natural_speech import install_pack as install_natural_pack, pack_ready as natural_pack_ready
 from .notification_bubble import NotificationBubble
@@ -61,6 +61,9 @@ PORTAL_CHANCE = .14
 PORTAL_COOLDOWN = 45
 CHAT_WIDTH = 500
 CHAT_HEIGHT = 535
+CHAT_MIN_SIZE = QSize(360, 380)
+CHAT_MAX_SIZE = QSize(2400, 1600)
+CHAT_MIN_OPACITY = 55
 SPEECH_STYLES = {
     "natural": ("자연스러운 한국어", 0.0),
     "cute": ("Windows · 부드럽게", 0.04),
@@ -122,6 +125,30 @@ QDialog { background: #f7f6fb; color: #29253a; }
 QDialog#moruChat { background: transparent; }
 QGroupBox { background: white; border: 1px solid #e5dff0; border-radius: 10px; margin-top: 11px; padding: 12px 10px 7px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; font-weight: 700; color: #514168; }
+QCheckBox { spacing: 8px; }
+QCheckBox::indicator, QListWidget::indicator {
+    width: 16px; height: 16px; background: #ffffff; border: 1px solid #86769c; border-radius: 4px;
+}
+QCheckBox::indicator:unchecked:hover, QListWidget::indicator:unchecked:hover {
+    background: #f4ecff; border-color: #664da0;
+}
+QCheckBox::indicator:checked, QListWidget::indicator:checked {
+    background: #664da0; border-color: #664da0; image: url("@ASSET_UI@/check.png");
+}
+QCheckBox::indicator:indeterminate, QListWidget::indicator:indeterminate {
+    background: #664da0; border-color: #664da0; image: url("@ASSET_UI@/partial-check.png");
+}
+QCheckBox::indicator:checked:hover, QCheckBox::indicator:indeterminate:hover,
+QListWidget::indicator:checked:hover, QListWidget::indicator:indeterminate:hover {
+    background: #513685; border-color: #513685;
+}
+QCheckBox::indicator:unchecked:disabled, QListWidget::indicator:unchecked:disabled {
+    background: #f0edf4; border-color: #aaa1b4;
+}
+QCheckBox::indicator:checked:disabled, QCheckBox::indicator:indeterminate:disabled,
+QListWidget::indicator:checked:disabled, QListWidget::indicator:indeterminate:disabled {
+    background: #756783; border-color: #756783;
+}
 QComboBox { background: white; color: #2f293e; border: 1px solid #d9d0e8; border-radius: 7px; padding: 5px 25px 5px 8px; }
 QComboBox::drop-down, QDateEdit::drop-down { width: 22px; border: none; background: #eee8fa; border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
 QComboBox::down-arrow, QDateEdit::down-arrow, QAbstractSpinBox::down-arrow { image: url("@ASSET_UI@/down.png"); width: 9px; height: 5px; }
@@ -193,6 +220,130 @@ def button(text, callback, name=""):
     widget.setObjectName(name)
     widget.clicked.connect(callback)
     return widget
+
+
+class FileSearchResults(QWidget):
+    selected = Signal(object)
+    more_requested = Signal(object)
+
+    def __init__(self, first_page):
+        super().__init__()
+        self.pages = [first_page]
+        self.page_index = 0
+        self.loading = False
+        self.reordering = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_container = QWidget()
+        self.rows = QVBoxLayout(self.rows_container)
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setSpacing(0)
+        self.rows.setAlignment(Qt.AlignTop)
+        layout.addWidget(self.rows_container)
+
+        self.navigation = QWidget()
+        controls = QHBoxLayout(self.navigation)
+        controls.setContentsMargins(0, 0, 0, 0)
+        self.previous_button = button("이전 10개", self.previous_page, "previousFilePage")
+        self.next_button = button("다음 10개", self.next_page, "nextFilePage")
+        self.page_status = label("", "sub")
+        self.page_status.setAlignment(Qt.AlignCenter)
+        controls.addWidget(self.previous_button)
+        controls.addWidget(self.page_status, 1)
+        controls.addWidget(self.next_button)
+        layout.addWidget(self.navigation)
+        self.render_page()
+
+    def render_page(self):
+        page = self.pages[self.page_index]
+        while self.rows.count():
+            row = self.rows.takeAt(0).widget()
+            row.hide()
+            row.setParent(None)
+            row.deleteLater()
+        last_rank = page.offset + len(page.candidates)
+        if not page.candidates:
+            self.rows.addWidget(label(page.message, "sub"))
+        for rank, item in enumerate(page.candidates, page.offset + 1):
+            doc = item.doc
+            row = QFrame(objectName="fileResult")
+            row.setProperty("alternate", rank % 2 == 0)
+            details = QHBoxLayout(row)
+            details.setContentsMargins(2, 1, 1, 1)
+            details.setSpacing(8)
+            number = QLabel(f"{rank}.", objectName="fileResultRank")
+            number.setFixedWidth(max(23, number.fontMetrics().horizontalAdvance(f"{last_rank}.") + 4))
+            number.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            details.addWidget(number)
+            filename = FileNameLabel(doc.path.name)
+            if item.semantic:
+                filename.setToolTip(f"{doc.path.name}\n파일명의 뜻이 비슷해서 추천했어요.")
+            details.addWidget(filename, 1)
+            if page.search_order == "date":
+                try:
+                    stamp = datetime.fromtimestamp(doc.modified / 1_000_000_000).strftime("%Y-%m-%d")
+                except (OSError, OverflowError, ValueError):
+                    stamp = "날짜 없음"
+                details.addWidget(label(stamp, "fileResultRank"))
+            elif page.search_order == "size":
+                details.addWidget(label(QLocale().formattedDataSize(doc.size), "fileResultRank"))
+            choose = button("선택", lambda checked=False, doc=doc: self.selected.emit(doc), "choose")
+            choose.setAccessibleName(f"{rank}번 {doc.path.name} 선택")
+            choose.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            details.addWidget(choose)
+            self.rows.addWidget(row)
+        self.rows_container.setMinimumHeight(max(self.rows_container.minimumHeight(), self.rows.sizeHint().height()))
+        self.navigation.setVisible(len(self.pages) > 1 or page.has_more)
+        self.previous_button.setEnabled(self.page_index > 0)
+        self.next_button.setEnabled(self.page_index + 1 < len(self.pages) or page.has_more)
+        self.page_status.setText(f"{page.offset + 1}–{last_rank}번" if page.candidates else "")
+
+    def previous_page(self):
+        if not self.loading and self.page_index > 0:
+            self.page_index -= 1
+            self.render_page()
+
+    def next_page(self):
+        if self.loading:
+            return
+        if self.page_index + 1 < len(self.pages):
+            self.page_index += 1
+            self.render_page()
+        elif self.pages[-1].has_more:
+            self.loading = True
+            self.previous_button.setEnabled(False)
+            self.next_button.setEnabled(False)
+            self.page_status.setText("다음 목록 찾는 중…")
+            self.more_requested.emit(frozenset(item.doc.path for page in self.pages for item in page.candidates))
+
+    def begin_reorder(self):
+        self.loading = True
+        self.reordering = True
+        self.rows_container.setEnabled(False)
+        self.previous_button.setEnabled(False)
+        self.next_button.setEnabled(False)
+        self.navigation.show()
+        self.page_status.setText("새 기준으로 정렬 중…")
+
+    def finish_page(self, result=None):
+        self.loading = False
+        reordering, self.reordering = self.reordering, False
+        self.rows_container.setEnabled(True)
+        if result is None:
+            self.render_page()
+            self.navigation.show()
+            self.page_status.setText("다시 시도해 주세요")
+            return
+        if reordering:
+            self.pages = [result]
+            self.page_index = 0
+        elif result.candidates:
+            self.pages.append(result)
+            self.page_index += 1
+        else:
+            self.pages[-1] = replace(self.pages[-1], has_more=False)
+        self.render_page()
 
 
 class Jobs(QObject):
@@ -287,28 +438,117 @@ class MessageText(QTextEdit):
         event.ignore()
 
 
+class ChatResizeGrip(QWidget):
+    def __init__(self, chat):
+        super().__init__(chat)
+        self.chat = chat
+        self.drag_start = None
+        self.setFixedSize(20, 24)
+        self.setCursor(Qt.SizeFDiagCursor)
+        self.setAccessibleName("대화창 크기 조절")
+        self.setToolTip("모서리를 끌어서 대화창 크기를 조절해요.")
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QColor("#776092"))
+        for span in (4, 8, 12):
+            painter.drawLine(16 - span, 19, 16, 19 - span)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.drag_start = (event.globalPosition().toPoint(), self.chat.size())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.drag_start is None:
+            return
+        origin, size = self.drag_start
+        offset = event.globalPosition().toPoint() - origin
+        area = self.chat.screen().availableGeometry().adjusted(8, 8, -8, -8)
+        room = QSize(area.right() - self.chat.x() + 1, area.bottom() - self.chat.y() + 1)
+        next_size = QSize(size.width() + offset.x(), size.height() + offset.y())
+        self.chat.resize(next_size.boundedTo(room).expandedTo(self.chat.minimumSize()))
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.drag_start is not None:
+            _, original_size = self.drag_start
+            self.drag_start = None
+            if self.chat.size() != original_size:
+                self.chat.remember_grip_size()
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+
 class Chat(QDialog):
     submitted = Signal(str)
 
     def __init__(self, controller):
         super().__init__()
         self.controller = controller
-        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+        flags = Qt.Tool | Qt.FramelessWindowHint
+        if controller.cfg["chat_always_on_top"]:
+            flags |= Qt.WindowStaysOnTopHint
+        self.setWindowFlags(flags)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("모루 · 대화하기")
         self.setObjectName("moruChat")
-        self.resize(CHAT_WIDTH, CHAT_HEIGHT)
-        self.setMinimumSize(300, 330)
+        self.setMinimumSize(CHAT_MIN_SIZE)
+        self.setMaximumSize(CHAT_MAX_SIZE)
         self.tail_y = 390
+        self.changing_window_flags = False
+        self.appearance_timer = QTimer(self, interval=300, singleShot=True, timeout=controller.save)
+        controller.app.aboutToQuit.connect(self.save_appearance)
+        self.resize(controller.cfg["chat_width"], controller.cfg["chat_height"])
         layout = QVBoxLayout(self)
         layout.setContentsMargins(30, 14, 16, 14)
         header = QHBoxLayout()
         header.addWidget(label("모루", "title"), 1)
+        self.appearance_button = button("창 설정", self.toggle_appearance, "chatAppearance")
+        header.addWidget(self.appearance_button)
         header.addWidget(button("설정", controller.settings))
         close = button("×", self.close)
         close.setAccessibleName("대화 닫기")
         header.addWidget(close)
         layout.addLayout(header)
+        self.appearance = QWidget()
+        form = QFormLayout(self.appearance)
+        form.setContentsMargins(0, 0, 0, 0)
+        always_on_top = QCheckBox("다른 창 위에 표시", objectName="chatAlwaysOnTop")
+        always_on_top.setChecked(controller.cfg["chat_always_on_top"])
+        always_on_top.toggled.connect(self.change_always_on_top)
+        form.addRow(always_on_top)
+        opacity_row = QHBoxLayout()
+        self.opacity_slider = QSlider(Qt.Horizontal, objectName="chatOpacity")
+        self.opacity_slider.setRange(CHAT_MIN_OPACITY, 100)
+        self.opacity_slider.setValue(controller.cfg["chat_opacity"])
+        self.opacity_slider.setAccessibleName("대화창 불투명도")
+        self.opacity_value = label("", "sub")
+        opacity_row.addWidget(self.opacity_slider, 1)
+        opacity_row.addWidget(self.opacity_value)
+        form.addRow("불투명도", opacity_row)
+        self.width_field = QSpinBox(minimum=CHAT_MIN_SIZE.width(), maximum=CHAT_MAX_SIZE.width(),
+                                   value=controller.cfg["chat_width"], singleStep=20, objectName="chatWidth")
+        self.height_field = QSpinBox(minimum=CHAT_MIN_SIZE.height(), maximum=CHAT_MAX_SIZE.height(),
+                                    value=controller.cfg["chat_height"], singleStep=20, objectName="chatHeight")
+        self.width_field.setKeyboardTracking(False)
+        self.height_field.setKeyboardTracking(False)
+        dimensions = QHBoxLayout()
+        dimensions.addWidget(label("너비"))
+        dimensions.addWidget(self.width_field, 1)
+        dimensions.addWidget(label("높이"))
+        dimensions.addWidget(self.height_field, 1)
+        form.addRow("크기", dimensions)
+        self.width_field.valueChanged.connect(self.change_dimensions)
+        self.height_field.valueChanged.connect(self.change_dimensions)
+        self.opacity_slider.valueChanged.connect(self.change_opacity)
+        self.opacity_value.setText(f"{self.opacity_slider.value()}%")
+        self.appearance.hide()
+        layout.addWidget(self.appearance)
+        self.setWindowOpacity(self.opacity_slider.value() / 100)
         self.current = label("현재 자료 없음", "sub")
         self.current.setObjectName("currentDocument")
         layout.addWidget(self.current)
@@ -343,6 +583,15 @@ class Chat(QDialog):
         actions.addWidget(self.mode)
         self.chatgpt_hint = label("", "sub")
         actions.addWidget(self.chatgpt_hint, 1)
+        search_order = QComboBox(objectName="fileSearchOrder")
+        search_order.setAccessibleName("파일 검색 기준")
+        search_order.setToolTip("파일명으로 찾은 결과를 이름, 수정 날짜, 용량 기준으로 정렬해요.")
+        for key, title in FILE_SEARCH_ORDERS.items():
+            search_order.addItem(title, key)
+        search_order.setCurrentIndex(search_order.findData(controller.cfg["file_search_order"]))
+        search_order.currentIndexChanged.connect(lambda: controller.change_file_search_order(search_order.currentData()))
+        self.mode.currentIndexChanged.connect(lambda: search_order.setVisible(self.mode.currentData() == "local"))
+        actions.addWidget(search_order)
         layout.addLayout(actions)
         self.input = Composer()
         self.input.send_requested.connect(self.send)
@@ -362,12 +611,67 @@ class Chat(QDialog):
         self.stop = button("취소", controller.cancel)
         self.stop.setEnabled(False)
         compose.addWidget(self.stop)
+        compose.addWidget(ChatResizeGrip(self), 0, Qt.AlignBottom)
         layout.addLayout(compose)
         self.card("모루", "찾고 싶은 파일 이름을 말해 달라냥")
 
     def hideEvent(self, event):
-        self.controller.chat_hidden()
+        if not self.changing_window_flags:
+            self.save_appearance()
+            self.controller.chat_hidden()
         super().hideEvent(event)
+
+    def enterEvent(self, event):
+        self.update_opacity(hovered=True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update_opacity(hovered=False)
+        super().leaveEvent(event)
+
+    def toggle_appearance(self):
+        self.appearance.setVisible(self.appearance.isHidden())
+        self.update_opacity(hovered=self.underMouse())
+
+    def change_always_on_top(self, enabled):
+        self.controller.cfg["chat_always_on_top"] = enabled
+        visible, geometry = self.isVisible(), self.geometry()
+        self.changing_window_flags = True
+        try:
+            self.setWindowFlag(Qt.WindowStaysOnTopHint, enabled)
+            self.setGeometry(geometry)
+            if visible:
+                self.show()
+        finally:
+            self.changing_window_flags = False
+        self.appearance_timer.start()
+
+    def update_opacity(self, *, hovered):
+        opacity = 1 if hovered and self.appearance.isHidden() else self.opacity_slider.value() / 100
+        self.setWindowOpacity(opacity)
+
+    def change_opacity(self, value):
+        self.opacity_value.setText(f"{value}%")
+        self.controller.cfg["chat_opacity"] = value
+        self.setWindowOpacity(value / 100)
+        self.appearance_timer.start()
+
+    def change_dimensions(self):
+        self.controller.cfg.update(chat_width=self.width_field.value(), chat_height=self.height_field.value())
+        self.controller.position_chat()
+        self.appearance_timer.start()
+
+    def remember_grip_size(self):
+        with QSignalBlocker(self.width_field), QSignalBlocker(self.height_field):
+            self.width_field.setValue(self.width())
+            self.height_field.setValue(self.height())
+        self.controller.cfg.update(chat_width=self.width_field.value(), chat_height=self.height_field.value())
+        self.appearance_timer.start()
+
+    def save_appearance(self):
+        if self.appearance_timer.isActive():
+            self.appearance_timer.stop()
+            self.controller.save()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -377,12 +681,13 @@ class Chat(QDialog):
         painter.setBrush(fill)
         painter.setPen(outline)
         painter.drawRoundedRect(QRect(15, 1, self.width() - 17, self.height() - 3), 17, 17)
+        tail_y = min(self.tail_y, self.height() - 25)
         tail = QPainterPath()
-        tail.moveTo(16, self.tail_y - 10)
-        tail.quadTo(10, self.tail_y + 2, 2, self.tail_y + 9)
-        tail.quadTo(11, self.tail_y + 10, 17, self.tail_y + 9)
+        tail.moveTo(16, tail_y - 10)
+        tail.quadTo(10, tail_y + 2, 2, tail_y + 9)
+        tail.quadTo(11, tail_y + 10, 17, tail_y + 9)
         painter.drawPath(tail)
-        painter.fillRect(15, self.tail_y - 9, 4, 18, fill)
+        painter.fillRect(15, tail_y - 9, 4, 18, fill)
 
     def send(self):
         text = self.input.toPlainText()
@@ -486,7 +791,7 @@ class Controller(QObject):
         self.current = None
         self.pending = None
         self.latest_command = None
-        self.choices = []
+        self.file_results = None
         self.initialized = False
         self.deferred = None
         self.demo_icons = demo_icons
@@ -622,6 +927,8 @@ class Controller(QObject):
 
     def load(self):
         defaults = dict(size=3, top=True, volume=50, examples=False, vosk="", random_actions=True, download_alerts=True,
+                        chat_opacity=100, chat_width=CHAT_WIDTH, chat_height=CHAT_HEIGHT, chat_always_on_top=True,
+                        file_search_order="name",
                         voice_enabled=True, voice_device="", voice_autosend=False, voice_capture="push",
                         voice_engine="whisper", voice_language="ko", speak_rate=0, speak_style="natural", natural_voice_path="",
                         focus_seconds=1500, notification_enabled=False, notification_apps={},
@@ -642,6 +949,11 @@ class Controller(QObject):
         except (OSError, ValueError, AttributeError):
             pass
         defaults["size"] = min(6, max(2, defaults["size"]))
+        defaults["chat_opacity"] = min(100, max(CHAT_MIN_OPACITY, defaults["chat_opacity"]))
+        defaults["chat_width"] = min(CHAT_MAX_SIZE.width(), max(CHAT_MIN_SIZE.width(), defaults["chat_width"]))
+        defaults["chat_height"] = min(CHAT_MAX_SIZE.height(), max(CHAT_MIN_SIZE.height(), defaults["chat_height"]))
+        if defaults["file_search_order"] not in FILE_SEARCH_ORDERS:
+            defaults["file_search_order"] = "name"
         if defaults["voice_capture"] not in VOICE_CAPTURE_MODES:
             defaults["voice_capture"] = "push"
         return defaults
@@ -729,10 +1041,11 @@ class Controller(QObject):
         actions.addAction("랜덤 이동", self.start_manual_walk)
         actions.addAction("포탈 링", self.start_manual_portal)
         actions.addSeparator()
-        for start in range(0, 40, 5):
-            group = QMenu(f"{ACTIONS[start]} · {ACTIONS[start + 4]}", actions)
+        for start in range(0, len(ACTIONS), 5):
+            stop = min(start + 5, len(ACTIONS))
+            group = QMenu(f"{ACTIONS[start]} · {ACTIONS[stop - 1]}", actions)
             actions.addMenu(group)
-            for index in range(start, start + 5):
+            for index in range(start, stop):
                 action = index + 1
                 item = group.addAction(ACTIONS[index])
                 item.triggered.connect(lambda checked=False, action=action: self.perform((action,)))
@@ -1612,8 +1925,8 @@ class Controller(QObject):
         pet = self.pet.geometry()
         screen = self.app.screenAt(pet.center()) or self.app.primaryScreen()
         area = screen.availableGeometry().adjusted(8, 8, -8, -8)
-        width = min(CHAT_WIDTH, area.width(), max(self.chat.minimumWidth(), area.width() - pet.width() - 4))
-        height = min(CHAT_HEIGHT, area.height())
+        width = min(self.cfg["chat_width"], area.width(), max(self.chat.minimumWidth(), area.width() - pet.width() - 4))
+        height = min(self.cfg["chat_height"], area.height())
         rightmost = area.right() - width + 1
         x = min(pet.right() + 5, rightmost)
         if (not self.furniture_in_use() and not self.toy_follow.isActive() and not self.ball_timer.isActive()
@@ -1885,9 +2198,9 @@ class Controller(QObject):
 
     def invalidate_choices(self):
         self.pending = None
-        for widget in self.choices:
-            widget.setEnabled(False)
-        self.choices.clear()
+        if self.file_results is not None:
+            self.file_results.setEnabled(False)
+            self.file_results = None
 
     def cancel(self):
         for channel in ("index", "command", "chatgpt", "voice", "delivery", "icon"):
@@ -1987,7 +2300,7 @@ class Controller(QObject):
         self.chat.status.setText("모루가 생각하고 있어요…")
         self.jobs.start("chatgpt", lambda cancel: self.subscription.answer(account, model, history, cancel))
 
-    def run(self, command, text="", selected=None):
+    def run(self, command, text="", selected=None, *, seen_paths=frozenset(), force_choice=False):
         self.latest_command = command
         if command.kind in ("action", "greet"):
             stage = "idle"
@@ -2003,7 +2316,8 @@ class Controller(QObject):
         state = dict(command=command, text=text, selected=selected, current=self.current, docs=self.docs,
                      roots=(*indexed, *drives),
                      shortcuts=self.cfg["shortcuts"], drives=drives, fresh_roots=indexed,
-                     filename_embeddings=self.filename_embeddings,
+                     filename_embeddings=self.filename_embeddings, seen_paths=seen_paths,
+                     search_order=self.cfg["file_search_order"], force_choice=force_choice,
                      excluded=tuple(root.resolve() for root in (*indexed, *system_search_exclusions())))
         self.jobs.start("command", lambda cancel, progress: invoke(
             self.graph, {**state, "cancel": cancel, "progress": progress}
@@ -2041,6 +2355,19 @@ class Controller(QObject):
             return
         self.invalidate_choices()
         self.run(command, selected=doc)
+
+    def next_file_page(self, command, seen_paths):
+        if command is self.pending:
+            self.run(command, seen_paths=seen_paths, force_choice=True)
+
+    def change_file_search_order(self, order):
+        self.cfg["file_search_order"] = order
+        self.save()
+        if self.file_results is not None and self.pending is not None:
+            self.file_results.begin_reorder()
+            self.run(self.pending, force_choice=True)
+        elif "command" in self.jobs.active and self.latest_command and self.latest_command.kind == "find":
+            self.run(self.latest_command, force_choice=True)
 
     def on_job(self, channel, serial, value, error):
         if not self.jobs.accept(channel, serial):
@@ -2111,6 +2438,10 @@ class Controller(QObject):
                 self.voice_settings_refresh("finished", error)
             return
         if error:
+            if channel == "command" and self.file_results is not None and self.file_results.loading:
+                self.file_results.finish_page()
+                self.chat.status.setText("다음 목록을 불러오지 못했어요.")
+                return
             if not isinstance(error, Cancelled):
                 self.pet.set_stage("empty", 20)
                 self.chat.card("처리 실패", str(error))
@@ -2196,40 +2527,24 @@ class Controller(QObject):
         stage = {"choice": "choice", "copied": "copied", "shortcut": "path", "path": "path", "folder": "path",
                  "evidence": "answer", "error": "empty", "empty": "empty"}.get(kind, "idle")
         self.pet.set_stage(stage, 0 if kind == "choice" else 27)
+        if self.file_results is not None and self.file_results.loading and self.latest_command is self.pending and kind in ("choice", "empty"):
+            self.file_results.finish_page(result)
+            return
         if kind == "copied":
             QTimer.singleShot(500, lambda: self.drop_copy_prop(result.path) if self.pet.stage == "copied" else None)
         message = result.message if kind == "chatgpt" else cat_speech(result.message)
-        card = self.chat.card({"choice": f"파일명 검색 결과 · {len(result.candidates)}개", "copied": "복사 완료", "selected": "선택한 파일",
+        card = self.chat.card({"choice": "파일명 검색 결과", "copied": "복사 완료", "selected": "선택한 파일",
                               "evidence": "문서 근거 검색", "error": "파일 작업 실패", "path": "경로 안내"
                               }.get(kind, "모루"), "" if result.candidates else message, show_top=bool(result.candidates))
         if notice:
             card.addWidget(label(notice, "status", selectable=True))
         if result.candidates:
-            self.pending = self.latest_command
-            results = QVBoxLayout()
-            results.setSpacing(0)
-            for rank, item in enumerate(result.candidates, 1):
-                doc = item.doc
-                row = QFrame(objectName="fileResult")
-                row.setProperty("alternate", rank % 2 == 0)
-                details = QHBoxLayout(row)
-                details.setContentsMargins(2, 1, 1, 1)
-                details.setSpacing(8)
-                number = QLabel(f"{rank}.", objectName="fileResultRank")
-                number.setFixedWidth(23)
-                number.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                details.addWidget(number)
-                filename = FileNameLabel(doc.path.name)
-                if item.semantic:
-                    filename.setToolTip(f"{doc.path.name}\n파일명의 뜻이 비슷해서 추천했어요.")
-                details.addWidget(filename, 1)
-                choose = button("선택", lambda checked=False, doc=doc, cmd=self.pending: self.select(doc, cmd), "choose")
-                choose.setAccessibleName(f"{rank}번 {doc.path.name} 선택")
-                choose.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-                details.addWidget(choose)
-                self.choices.append(choose)
-                results.addWidget(row)
-            card.addLayout(results)
+            command = self.latest_command
+            self.pending = command
+            self.file_results = FileSearchResults(result)
+            self.file_results.selected.connect(lambda doc: self.select(doc, command))
+            self.file_results.more_requested.connect(lambda seen: self.next_file_page(command, seen))
+            card.addWidget(self.file_results)
             self.chat.stop.setEnabled(True)
         for passage in result.passages:
             card.addWidget(label(f"{result.doc.path.name} · {passage.position}", "label"))

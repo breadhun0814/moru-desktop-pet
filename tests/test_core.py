@@ -100,6 +100,13 @@ class MoruRegression(unittest.TestCase):
         self.assertEqual(names[0], "검증문구.txt")
         self.assertNotIn("일기.txt", names)
         self.assertTrue(all(item.passage is None for item in result.candidates))
+        self.assertTrue(result.has_more)
+        seen = frozenset(item.doc.path for item in result.candidates)
+        following = self.invoke("검증문구 찾아줘", seen_paths=seen)
+        self.assertEqual([item.doc.path.name for item in following.candidates],
+                         [f"검증문구 {index:02}.txt" for index in range(9, 12)])
+        self.assertEqual(following.offset, 10)
+        self.assertFalse(following.has_more)
 
     def test_local_document_evidence_and_cat_style(self):
         doc = self.docs[EXAMPLES / "온결은행_최종.pdf"]
