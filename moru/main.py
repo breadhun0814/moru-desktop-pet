@@ -353,6 +353,8 @@ class Jobs(QObject):
 
     def __init__(self):
         super().__init__()
+        # Explorer needs STA. Never reuse workers initialized by media/WinRT jobs.
+        self.desktop_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moru-desktop")
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moru")
         self.active = {}
         self.counter = 0
@@ -377,7 +379,8 @@ class Jobs(QObject):
                 error = exc
             self.result.emit(channel, serial, value, error)
 
-        self.pool.submit(run)
+        worker = self.desktop_pool if channel in ("desktop-layout", "desktop-drop") else self.pool
+        worker.submit(run)
 
     def cancel(self, channel):
         pending = self.active.pop(channel, None)
@@ -393,6 +396,7 @@ class Jobs(QObject):
     def close(self):
         for channel in list(self.active):
             self.cancel(channel)
+        self.desktop_pool.shutdown(cancel_futures=True, wait=False)
         self.pool.shutdown(cancel_futures=True, wait=False)
 
 
@@ -1066,6 +1070,11 @@ class Controller(QObject):
     def toggle_prank(self, enabled):
         if enabled:
             self.organize_action.setChecked(False)
+            if self.focus_until:
+                self.prank_action.setChecked(False)
+                self.queue_notification("장난꾸러기 모드", "집중 타이머가 끝난 뒤 장난꾸러기 모드를 다시 켜 주세요.")
+                return
+            self.prepare_manual_movement(for_layout=True)
             self.prank_display = self.capture_icon_display(self.prank_action)
             if self.prank_display is None:
                 return
@@ -1096,14 +1105,7 @@ class Controller(QObject):
             self.stop_icon_trip()
             return
         self.prank_action.setChecked(False)
-        self.stop_portal()
-        self.stop_tunnel_trip()
-        self.stop_icon_trip()
-        self.stop_toy_chase()
-        self.stop_ball_play()
-        self.stop_wheel()
-        self.leave_hammock()
-        self.pet.set_tower_rest(False)
+        self.prepare_manual_movement(for_layout=True)
         display = self.capture_icon_display(self.organize_action)
         if display is None:
             return
@@ -1131,7 +1133,10 @@ class Controller(QObject):
             message = "파일과 폴더 아이콘이 이미 정리돼 있어요."
         else:
             message = "연결된 화면에 정리할 파일이나 폴더 아이콘이 없어요."
-        self.tray.showMessage("모루 · 정리하기", message)
+        if count:
+            self.tray.showMessage("모루 · 정리하기", message)
+        else:
+            self.queue_notification("정리하기", message)
 
     def interrupt_icon_layout(self):
         self.organize_action.setChecked(False)
@@ -1142,7 +1147,7 @@ class Controller(QObject):
             device = desktop_monitor_device(int(self.pet.winId()))
         except DesktopLayoutError as error:
             action.setChecked(False)
-            self.tray.showMessage(f"모루 · {action.text()}", str(error))
+            self.queue_notification(action.text(), str(error))
             return None
         return IconDisplay(device, self.pet.windowHandle().screen().name())
 
@@ -1183,7 +1188,7 @@ class Controller(QObject):
                 self.organize_action.setChecked(False)
             if not isinstance(error, Cancelled):
                 message = str(error) if isinstance(error, DesktopLayoutError) else "Windows 바탕화면에 연결할 수 없어요."
-                self.tray.showMessage("모루 · 바탕화면 배치", message)
+                self.queue_notification("바탕화면 배치", message)
             return
         operation, display, (move, origin, has_icons) = value
         screen = next((screen for screen in self.app.screens() if screen.name() == display.qt_name), None)
@@ -1196,6 +1201,12 @@ class Controller(QObject):
                 self.continue_organizing()
                 return
         can_prank = self.prank_action.isChecked() and not self.focus_until and self.prank_display == display
+        if operation == "prank" and can_prank and not move:
+            self.prank_action.setChecked(False)
+            message = ("이 화면에 아이콘을 놓을 빈칸이 없어요." if has_icons else
+                       "이 화면에 옮길 파일이나 폴더가 없어요. 아이콘이 있는 화면으로 모루를 옮긴 뒤 다시 켜 주세요.")
+            self.queue_notification("장난꾸러기 모드", message)
+            return
         if (move and screen and (operation == "organize" or can_prank)
                 and self.pet.isVisible() and self.pet.origin is None and not self.furniture_in_use()
                 and not self.toy_follow.isActive() and not self.ball_timer.isActive()
@@ -1303,16 +1314,18 @@ class Controller(QObject):
             action = self.prank_action if trip.prank else self.organize_action
             action.setChecked(False)
             message = str(error) if isinstance(error, DesktopLayoutError) else "바탕화면 아이콘을 내려놓을 수 없어요."
-            self.tray.showMessage(f"모루 · {action.text()}", message)
+            self.queue_notification(action.text(), message)
+        elif not moved and not isinstance(error, Cancelled):
+            action = self.prank_action if trip.prank else self.organize_action
+            action.setChecked(False)
+            self.queue_notification(action.text(), "아이콘 위치를 바꾸지 못했어요. 바탕화면에서 아이콘을 직접 옮길 수 있는지 확인한 뒤 다시 켜 주세요.")
         elif trip.prank:
             if moved:
                 self.pet.play((11,))
         elif moved:
             self.organized_paths.add(trip.move.path)
             QTimer.singleShot(180, self.continue_organizing)
-        else:
-            self.organize_action.setChecked(False)
-            self.tray.showMessage("모루 · 정리하기", "아이콘 위치가 바뀌었어요. 정리하기를 다시 눌러 주세요.")
+
 
     def position_furniture(self, furniture, position=None, screen=None):
         anchor = self.pet.geometry().center() if position is None else position
@@ -2054,12 +2067,15 @@ class Controller(QObject):
     def resume_roaming(self):
         self.random_action()
 
-    def prepare_manual_movement(self):
+    def prepare_manual_movement(self, *, for_layout=False):
         seated = self.furniture_in_use() is not None
         self.stop_tunnel_trip()
         self.stop_toy_chase()
         self.stop_ball_play()
-        self.interrupt_icon_layout()
+        if for_layout:
+            self.stop_icon_trip()
+        else:
+            self.interrupt_icon_layout()
         self.stop_wheel()
         self.leave_hammock()
         self.pet.set_tower_rest(False)

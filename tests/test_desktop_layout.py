@@ -47,3 +47,44 @@ class DesktopLayoutTests(unittest.TestCase):
             self.assertEqual((source.pidl, destination), expected)
             items = [icon(item.pidl, item.path, *destination) if item == source else item for item in items]
         self.assertIsNone(next_organize_move(items, (0, 0, 60, 93), (40, 30)))
+
+    def test_auto_arrange_explains_both_modes_are_blocked(self):
+        from unittest.mock import patch
+        from moru.desktop_layout import DesktopLayoutError, icon_spacing
+        with patch("moru.desktop_layout.com", return_value=0):
+            with self.assertRaisesRegex(DesktopLayoutError, "자동 정렬"):
+                icon_spacing(None)
+
+    def test_missing_current_spacing_uses_windows_default(self):
+        from unittest.mock import patch
+        from moru.desktop_layout import icon_spacing
+
+        def shell(view, slot, signature, *args):
+            if slot == 14:
+                return 1
+            if slot == 12:
+                return -1
+            self.assertEqual(slot, 13)
+            args[0]._obj.x, args[0]._obj.y = 80, 100
+            return 0
+
+        with patch("moru.desktop_layout.com", side_effect=shell):
+            self.assertEqual(icon_spacing(None), (80, 100))
+
+    def test_shell_requests_do_not_reuse_general_workers(self):
+        from threading import Event, current_thread
+        from moru.main import Jobs
+        jobs = Jobs()
+        self.addCleanup(jobs.close)
+        workers = []
+        for key in ("other", "desktop-layout", "desktop-drop"):
+            done = Event()
+
+            def run(cancel):
+                workers.append(current_thread())
+                done.set()
+
+            jobs.start(key, run)
+            self.assertTrue(done.wait(3))
+        self.assertIsNot(workers[0], workers[1])
+        self.assertIs(workers[1], workers[2])

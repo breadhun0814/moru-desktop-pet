@@ -277,9 +277,11 @@ def icon_spacing(view):
     auto_arrange = com(view, 14, ())
     require(auto_arrange)
     if auto_arrange == 0:
-        raise DesktopLayoutError("바탕화면 우클릭 → 보기에서 ‘아이콘 자동 정렬’을 끄면 모루가 아이콘을 옮길 수 있어요.")
+        raise DesktopLayoutError("바탕화면 빈 곳을 우클릭 → 보기 → ‘아이콘 자동 정렬’을 끈 뒤 모루에서 모드를 다시 선택해 주세요. ‘아이콘을 그리드에 맞춤’은 그대로 두셔도 돼요.")
     spacing = Point()
-    require(com(view, 12, (Pointer,), C.byref(spacing)))
+    if com(view, 12, (Pointer,), C.byref(spacing)) < 0 or spacing.x <= 0 or spacing.y <= 0:
+        # IFolderView.GetDefaultSpacing is available when GetSpacing has no current value.
+        require(com(view, 13, (Pointer,), C.byref(spacing)))
     if spacing.x <= 0 or spacing.y <= 0:
         raise DesktopLayoutError("Windows 바탕화면의 아이콘 간격을 읽지 못했어요.")
     return spacing.x, spacing.y
