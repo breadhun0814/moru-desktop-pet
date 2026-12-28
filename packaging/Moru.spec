@@ -23,11 +23,11 @@ if all((filename_model / filename).is_file() for filename in ("model.onnx", "tok
 analysis = Analysis(
     [str(packaging / "moru_entry.py")],
     pathex=[str(project)],
-    binaries=collect_dynamic_libs("vosk") + collect_dynamic_libs("_sounddevice_data") + collect_dynamic_libs("onnxruntime"),
+    binaries=collect_dynamic_libs("_sounddevice_data") + collect_dynamic_libs("onnxruntime"),
     datas=data,
     hiddenimports=["jwt.algorithms", "certifi"] + collect_submodules("winrt"),
     excludes=[
-        "torch", "chromadb", "sentence_transformers", "transformers",
+        "vosk", "torch", "chromadb", "sentence_transformers", "transformers",
         "scipy", "sklearn", "matplotlib", "IPython",
     ],
 )

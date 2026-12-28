@@ -1,17 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import tempfile
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
+from urllib.request import urlopen
 
 from PySide6.QtCore import QObject
 from PySide6.QtTextToSpeech import QTextToSpeech
 
 from .library import check
-from .voice import download_verified
 
 
 PACK_NAME = "supertonic-3-ko"
@@ -29,6 +30,27 @@ FILES = {
 }
 PACK_SIZE = sum(size for size, _ in FILES.values())
 _synthesis_lock = Lock()
+
+
+def download_verified(url, path, size, sha256, cancel, progress):
+    received = 0
+    percent = -1
+    digest = hashlib.sha256()
+    with urlopen(url, timeout=25) as response, path.open("wb") as output:
+        for chunk in iter(lambda: response.read(256 * 1024), b""):
+            check(cancel)
+            received += len(chunk)
+            if received > size:
+                raise ValueError("음성 팩의 파일 크기가 안내와 달라요.")
+            digest.update(chunk)
+            output.write(chunk)
+            current = min(99, received * 100 // size)
+            if current != percent:
+                progress(current)
+                percent = current
+    if received != size or digest.hexdigest() != sha256:
+        raise ValueError("다운로드한 음성 팩을 검증하지 못했어요.")
+
 
 
 def spoken_text(text):

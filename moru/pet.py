@@ -72,7 +72,6 @@ class Pet(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAcceptDrops(True)
-        self.microphone_state = ""
         self.tower_rest = ""
         self.tower_wake_progress = 0.0
         self.tunnel_motion = ""
@@ -352,17 +351,6 @@ class Pet(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         self.draw(painter)
-        if self.microphone_state:
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(QColor("#fffaf7"))
-            painter.setBrush(QColor("#247d64" if self.microphone_state == "recording" else "#908397"))
-            painter.drawEllipse(QPoint(self.width() - 19, 26), 4, 4)
-
-    def set_microphone_state(self, state):
-        if self.microphone_state != state:
-            self.microphone_state = state
-            self.update()
-
     @staticmethod
     def load_sprites():
         atlas = QImage(str(Path(__file__).parent / "assets" / "moru-a-atlas.png"))
