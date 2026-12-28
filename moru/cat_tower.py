@@ -1,3 +1,5 @@
+from . import i18n
+from .i18n import tr
 from math import cos, exp, hypot, sin, tau
 
 from PySide6.QtCore import QElapsedTimer, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
@@ -11,7 +13,7 @@ class CatFurniture(QWidget):
 
     def __init__(self, scale, top):
         super().__init__()
-        self.setWindowTitle(self.TITLE)
+        self.setWindowTitle(tr(self.TITLE))
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setCursor(Qt.OpenHandCursor)
@@ -75,8 +77,8 @@ class NapBell(QAbstractButton):
     def __init__(self, tower):
         super().__init__(tower)
         self.setObjectName("napBell")
-        self.setAccessibleName("낮잠 종")
-        self.setToolTip("낮잠 종 · 모루 깨우기")
+        self.setAccessibleName(tr("낮잠 종"))
+        self.setToolTip(tr("낮잠 종 · 모루 깨우기"))
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
         self.ringing = False
@@ -209,6 +211,7 @@ class CatWheel(CatFurniture):
     def __init__(self, scale, top):
         super().__init__(scale, top)
         self.frame = 0
+        self.rider = None
         self.spin = QTimer(self, interval=48, timeout=self.advance)
 
     def accepts(self, cursor, feet):
@@ -218,13 +221,17 @@ class CatWheel(CatFurniture):
                 return True
         return False
 
-    def set_running(self, running):
+    def set_running(self, running, rider=None):
+        self.rider = rider if running else None
         if running:
             self.spin.start()
         else:
             self.spin.stop()
 
     def advance(self):
+        # The wheel must stay still while the rider is settling onto the tread.
+        if self.rider is not None and self.rider.landing_tick is not None:
+            return
         self.frame = (self.frame + 1) % 12
         self.update()
 
@@ -287,7 +294,7 @@ class CatHammock(CatFurniture):
         self.release_velocity = 0.0
         self.clock = QElapsedTimer()
         self.swing = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.advance_swing)
-        self.setToolTip("천을 옆으로 밀었다 놓으면 흔들려요. 받침대를 잡으면 옮길 수 있어요.")
+        self.setToolTip(tr("천을 옆으로 밀었다 놓으면 흔들려요. 받침대를 잡으면 옮길 수 있어요."))
 
     def cloth_transform(self):
         center = self.WIDTH / 2
@@ -418,7 +425,7 @@ class CatTunnel(CatFurniture):
     def __init__(self, scale, top):
         super().__init__(scale, top)
         self.ripple = None
-        self.setToolTip("클릭해서 모루 부르기 · 잡고 끌어서 옮기기")
+        self.setToolTip(tr("클릭해서 모루 부르기 · 잡고 끌어서 옮기기"))
 
     def configure(self, scale, top):
         super().configure(max(1, scale - 1), top)
@@ -501,7 +508,7 @@ class CatTeaser(CatFurniture):
 
     def __init__(self, scale, top):
         super().__init__(scale, top)
-        self.setToolTip("왼쪽 버튼으로 잡고 끌어 모루와 놀아 주세요.")
+        self.setToolTip(tr("왼쪽 버튼으로 잡고 끌어 모루와 놀아 주세요."))
         self.caught = False
 
     def configure(self, scale, top):
@@ -570,7 +577,7 @@ class CatBall(CatFurniture):
     def __init__(self, scale, top):
         super().__init__(scale, top)
         self.angle = 0.0
-        self.setToolTip("왼쪽 버튼으로 잡아 밀고 놓으면 공이 굴러가요.")
+        self.setToolTip(tr("왼쪽 버튼으로 잡아 밀고 놓으면 공이 굴러가요."))
 
     def configure(self, scale, top):
         super().configure(max(2, scale - 1), top)

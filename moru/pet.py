@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from . import i18n
+from .i18n import tr
 import math
 from pathlib import Path
 
@@ -7,6 +9,8 @@ from PySide6.QtCore import QElapsedTimer, QPoint, QRect, QRectF, Qt, QTimer, Sig
 from PySide6.QtGui import QBitmap, QColor, QFont, QImage, QPainter, QPixmap, QPolygon, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
+from . import maltese
+from .coat import front_pose
 from .dialogue import ACTIONS
 
 PROPS = {9: "간식", 10: "물", 17: "✦", 20: "힘내!", 21: "●", 22: "▦", 23: "✿", 24: "○",
@@ -15,7 +19,7 @@ STAGE = {"attention": "!", "search": "▦", "choice": "?", "copy": "▤",
          "copied": "▤", "answer": "▣", "path": "▱", "empty": "…", "idle": ""}
 
 ACTION_DURATION = {2: 19, 3: 19, 8: 50, 12: 19, 13: 42, 17: 19, 24: 19, 25: 38, 38: 38}
-ACTION_FRAMES = {8: 32, 13: 20, 25: 24, 38: 24}
+ACTION_FRAMES = {3: 32, 8: 32, 13: 20, 25: 24, 26: 32, 38: 24}
 # The 24-frame series holds the first and last poses longer than the middle frames.
 CLASSIC_ACTIONS = range(41, 71)
 ACTION_FRAMES.update(dict.fromkeys(CLASSIC_ACTIONS, 24))
@@ -24,6 +28,22 @@ LANDING_FRAMES = 12
 LANDING_TICKS_PER_FRAME = 2
 LANDING_CONTACT_FRAME = 4
 HAMMOCK_SEAT = 31
+
+def action_target(sheet, action):
+    """Match idle pixel scale and foot height, with room for the full animation."""
+    import numpy as np
+
+    image = sheet.toImage().convertToFormat(QImage.Format_RGBA8888)
+    alpha = np.frombuffer(image.constBits(), np.uint8).reshape(-1, 112, 4, 128, 4)[..., 3]
+    y, x = np.nonzero(alpha.any(axis=(0, 2)))
+    floor = 104 if action in CLASSIC_ACTIONS else 102
+    # Idle is drawn at 39/96, with its soles 6 source pixels above y=41.
+    feet = 41 - 6 * 39 / 96
+    scale = min(39 / 96, 21.3 / max(64 - int(x.min()), int(x.max()) - 63),
+                (feet - .7) / max(1, floor - int(y.min())),
+                (42.3 - feet) / max(1, int(y.max()) + 1 - floor))
+    return QRectF(22 - 64 * scale, feet - floor * scale, 128 * scale, 112 * scale)
+
 
 class IconGhost(QWidget):
     def __init__(self, icon, name, bounds):
@@ -61,6 +81,7 @@ class Pet(QWidget):
     files_dropped = Signal(object, QPoint)
     interacted = Signal()
     drag_started = Signal()
+    leave_yard = Signal()
     walk_finished = Signal()
     auto_motion_finished = Signal()
     tower_rest_changed = Signal(str)
@@ -68,7 +89,7 @@ class Pet(QWidget):
     def __init__(self, size=3, top=True):
         super().__init__()
         self.setObjectName("moruPet")
-        self.setWindowTitle("모루")
+        self.setWindowTitle(tr("모루"))
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAcceptDrops(True)
@@ -91,16 +112,23 @@ class Pet(QWidget):
         self.sprites = self.load_sprites()
         self.motions = self.load_motions()
         self.music_frame = None
+        self.character = "moru"
+        self.yard = 0
+        self.waking = False
         self.action_sheets = self.load_action_sheets()
+        self.action_targets = {n: action_target(sheet, n) for n, sheet in self.action_sheets.items()}
         motion_assets = Path(__file__).parent / "assets" / "motion"
         self.right_walk = QPixmap(str(motion_assets / "walk-right.png"))
         self.wall_climb = QPixmap(str(motion_assets / "wall-climb.png"))
         if self.right_walk.size().toTuple() != (512, 448) or self.wall_climb.size().toTuple() != (512, 224):
             raise RuntimeError("모루의 오른쪽 걷기 또는 벽타기 도트를 읽을 수 없습니다.")
-        self.held_sheet = QPixmap(str(Path(__file__).parent / "assets" / "motion" / "held.png"))
+        self.play_sheet = front_pose(QImage(str(motion_assets / "feather.png")))
+        if self.play_sheet.size().toTuple() != (512, 2240):
+            raise RuntimeError("모루 놀이 동작 시트를 읽을 수 없습니다.")
+        self.held_sheet = front_pose(QImage(str(motion_assets / "held.png")))
         if self.held_sheet.size().toTuple() != (512, 224):
             raise RuntimeError("모루 드래그 자세 시트를 읽을 수 없습니다.")
-        self.landing_sheet = QPixmap(str(Path(__file__).parent / "assets" / "motion" / "landing.png"))
+        self.landing_sheet = front_pose(QImage(str(motion_assets / "landing.png")))
         if self.landing_sheet.size().toTuple() != (512, 336):
             raise RuntimeError("모루 착지 자세 시트를 읽을 수 없습니다.")
         self.apply_window(size, top)
@@ -113,6 +141,7 @@ class Pet(QWidget):
         self.stage = "idle"
         self.action = 0
         self.frame = 0
+        self.blink_clock = 10
         self.duration = 0
         self.queue = []
         self.ghost = None
@@ -132,6 +161,15 @@ class Pet(QWidget):
         self.timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer, timeout=self.refresh)
         self.timer.start()
 
+    def set_character(self, character):
+        self.character = character
+        self.waking = False
+        self.yard = 0
+        self.music_frame = None
+        self.landing_tick = None
+        self.play(())
+        self.update()
+
     def apply_window(self, size, top):
         shown = self.isVisible()
         flags = Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
@@ -146,6 +184,8 @@ class Pet(QWidget):
         return self.reward_hat and self.action == 40
 
     def play(self, actions, *, reward_hat=False, autonomous=False):
+        if self.yard and actions:
+            self.leave_yard.emit()
         self.stop_roaming()
         self.auto_action = autonomous
         if self.file_play and 35 not in actions:
@@ -164,15 +204,19 @@ class Pet(QWidget):
         self.frame = 0
         self.subframe = 0
         self.duration = ACTION_DURATION.get(self.action, 25) if self.action else 0
+        if self.character in maltese.NAMES and self.action:
+            self.duration = maltese.duration(self.action, self.character)
         if self.action == 35 and self.ghost:
             self.return_icon(keep_queue=True)
         if self.action:
-            self.setToolTip(ACTIONS[self.action - 1])
+            self.setToolTip(tr(maltese.clips(self.character)[self.action]["title"] if self.character in maltese.NAMES else ACTIONS[self.action - 1]))
         else:
-            self.setToolTip("모루 · 우클릭 메뉴")
+            self.setToolTip(tr(maltese.NAMES.get(self.character, "모루")) + " · " + tr("우클릭 메뉴"))
 
     def set_stage(self, stage, frames=0):
         if stage != "idle":
+            if self.yard:
+                self.leave_yard.emit()
             self.stop_roaming()
         self.stage = stage
         self.stage_frame = 0
@@ -256,6 +300,9 @@ class Pet(QWidget):
 
     def tick(self):
         self.frame += 1
+        self.blink_clock = (self.blink_clock + 1) % 79
+        if self.waking and self.yard and self.frame >= maltese.duration(self.yard, self.character):
+            self.leave_yard.emit()
         if self.duration and self.frame >= self.duration and not self.returning:
             self.advance()
         if self.stage != "idle":
@@ -291,7 +338,7 @@ class Pet(QWidget):
         self.subframe = (self.subframe + 1) % 4
         if self.subframe == 0:
             self.tick()
-        elif self.action:
+        elif self.action or self.character in maltese.NAMES or self.wheel_running or self.icon_moving or self.toy_moving:
             self.update()
 
     def start_roaming(self, duration=4.5):
@@ -356,6 +403,7 @@ class Pet(QWidget):
         atlas = QImage(str(Path(__file__).parent / "assets" / "moru-a-atlas.png"))
         if atlas.isNull():
             raise RuntimeError("모루 A 캐릭터 리소스를 읽을 수 없습니다.")
+        atlas = front_pose(atlas, atlas=True).toImage()
         sprites = []
         for row in range(3):
             for column in range(3):
@@ -369,11 +417,13 @@ class Pet(QWidget):
     @staticmethod
     def load_motions():
         motions = {}
-        for name, count in {"idle": 4, "read": 4, "carry": 4, "sleep": 4,
+        for name, count in {"idle": 4, "idle-blink": 4, "read": 4, "carry": 4, "sleep": 4,
                             "search": 4, "copy": 4, "tower-wake": 6}.items():
             sheet = QImage(str(Path(__file__).parent / "assets" / "motion" / (name + ".png")))
             if sheet.isNull() or sheet.width() != 96 * count or sheet.height() != 96:
                 raise RuntimeError(f"모루 {name} 모션 시트 형식이 올바르지 않습니다.")
+            if name in {"idle", "idle-blink", "read", "search", "copy"}:
+                sheet = front_pose(sheet).toImage()
             motions[name] = [QPixmap.fromImage(sheet.copy(index * 96, 0, 96, 96)) for index in range(count)]
         return motions
 
@@ -386,6 +436,8 @@ class Pet(QWidget):
             height = 112 * ACTION_FRAMES.get(action, 16) // 4
             if pixmap.width() != 512 or pixmap.height() != height:
                 raise RuntimeError(f"모루 '{name}' 동작 시트 형식이 올바르지 않습니다.")
+            if action <= 40 and action not in (1, 2, 5, 23, 27):
+                pixmap = front_pose(pixmap.toImage())
             sheets[action] = pixmap
         return sheets
 
@@ -393,6 +445,10 @@ class Pet(QWidget):
         painter.save()
         painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
         painter.scale(self.scale, self.scale)
+        if self.character in maltese.NAMES:
+            maltese.draw(self, painter)
+            painter.restore()
+            return
         if self.roam_phase and not self.dragged and self.landing_tick is None:
             self.draw_roaming(painter)
             painter.restore()
@@ -458,10 +514,10 @@ class Pet(QWidget):
             painter.restore()
             return
         if self.toy_moving or self.icon_moving:
-            frame = (self.frame + (0 if self.icon_moving == "carry" else self.subframe // 2)) % 16
+            frame = self.frame % 16
             source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
             sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
-            painter.drawPixmap(QRect(0, 4, 44, 39), sheet, source)
+            painter.drawPixmap(self.action_targets[1], sheet, QRectF(source))
             painter.restore()
             return
         if self.music_frame and not self.action and self.stage == "idle":
@@ -481,14 +537,14 @@ class Pet(QWidget):
             if self.action == 2 and self.direction > 0:
                 painter.translate(44, 0)
                 painter.scale(-1, 1)
-            painter.drawPixmap(QRect(0, 4, 44, 39), sprites, source)
+            painter.drawPixmap(self.action_targets[self.action], sprites, QRectF(source))
             if self.hat:
                 painter.fillRect(19, 14, 7, 1, QColor("#655091"))
                 painter.fillRect(20, 12, 5, 2, QColor("#a995cd"))
             painter.restore()
             return
         pulse = math.sin(self.frame * math.tau / 24)
-        sprite_index = 1 if self.frame % 79 in (0, 1) else 0
+        sprite_index = 0
         dx, lift = 0, 0
         if self.action in (1, 2, 23, 25, 27):
             sprite_index = 3 + (self.frame // 4) % 2
@@ -514,7 +570,7 @@ class Pet(QWidget):
             dx = round(pulse * 2)
         motion = None
         if sprite_index == 0:
-            motion = "idle"
+            motion = "idle-blink" if self.blink_clock < 2 else "idle"
         if self.action == 5:
             motion = "sleep"
         if self.action == 39 or self.stage == "answer":
@@ -562,57 +618,14 @@ class Pet(QWidget):
         self.update()
 
     def draw_feather_pose(self, painter):
-        phase, frame = self.feather_pose, self.feather_frame
-        if phase == "proud":
-            action, art_frame = 11, min(12, frame + 1)
-            rect = QRect(0, 4, 44, 39)
-        elif phase == "windup":
-            action, art_frame = 3, 2
-            sway = round(math.sin(frame * math.tau / 7) * 2)
-            rect = QRect(sway, 7, 44, 36)
-        else:
-            action, art_frame = 3, 5 if phase == "pounce" else 8
-            rect = QRect(0, 4, 44, 39)
+        # Ground paws and reaching paws share one drawing per pose.
+        phase = ("windup", "pounce", "catch", "proud", "swat").index(self.feather_pose)
+        frame = phase * 16 + self.feather_frame
         if self.direction < 0:
             painter.translate(44, 0)
             painter.scale(-1, 1)
-        source = QRect(art_frame % 4 * 128, art_frame // 4 * 112, 128, 112)
-        if phase == "windup":
-            painter.save()
-            painter.setClipRect(QRect(0, 0, 44, 35))
-            painter.drawPixmap(rect, self.action_sheets[action], source)
-            painter.restore()
-            painter.save()
-            painter.setClipRect(QRect(0, 35, 44, 8))
-            painter.drawPixmap(QRect(0, 7, 44, 36), self.action_sheets[action], source)
-            painter.restore()
-        else:
-            painter.drawPixmap(rect, self.action_sheets[action], source)
-        if phase in ("catch", "swat") or (phase == "pounce" and frame >= 5):
-            outline, fur, highlight = QColor("#4c3d43"), QColor("#a39394"), QColor("#c9b7ad")
-            if phase == "swat":
-                reach = abs(frame - 5) // 2
-            else:
-                reach = 0 if phase == "catch" else max(0, 2 - frame // 5)
-            painter.setPen(Qt.NoPen)
-
-            def paw(points, color):
-                painter.setBrush(color)
-                painter.drawPolygon(QPolygon([QPoint(x - reach, y) for x, y in points]))
-
-            if phase != "swat":
-                paw([(30, 24), (35, 22), (37, 22), (39, 24), (39, 26), (36, 27), (31, 27)], outline)
-                paw([(30, 25), (35, 23), (37, 23), (38, 24), (38, 25), (35, 26), (31, 26)], QColor("#938388"))
-            paw([(29, 28), (34, 26), (37, 25), (40, 25), (42, 27), (42, 29),
-                 (40, 31), (36, 31), (34, 30), (30, 30)], outline)
-            paw([(30, 28), (35, 27), (37, 26), (40, 26), (41, 27), (41, 29),
-                 (40, 30), (36, 30), (34, 29), (30, 29)], fur)
-            painter.fillRect(38 - reach, 26, 2, 1, highlight)
-            painter.fillRect(40 - reach, 28, 1, 1, QColor("#807175"))
-        elif phase == "proud":
-            for x, y in ((35, 12), (38, 16)):
-                painter.fillRect(x, y - 1, 1, 3, QColor("#bf8b56"))
-                painter.fillRect(x - 1, y, 3, 1, QColor("#f4c776"))
+        cell = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
+        painter.drawPixmap(QRect(0, 4, 44, 39), self.play_sheet, cell)
 
     def draw_file_play(self, painter):
         painter.save()
@@ -675,7 +688,7 @@ class Pet(QWidget):
             frame = 0
             painter.translate(0, -round(math.sin(progress * math.pi) * 2))
         else:
-            frame = (self.frame + self.subframe // 2) % 16
+            frame = self.frame % 16
         self.draw_walk_frame(painter, frame)
         if motion == "sniff" and cycle > .45:
             color = QColor("#d9c2be")
@@ -684,6 +697,9 @@ class Pet(QWidget):
             painter.fillRect(tip - self.direction * 2, 18, 2, 1, color)
 
     def draw_walk_frame(self, painter, frame):
+        if self.character in maltese.NAMES:
+            maltese.walk(self, painter)
+            return
         sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
         source = QRect(frame % 4 * 128, frame // 4 * 112, 128, 112)
         painter.drawPixmap(QRect(0, 4, 44, 39), sheet, source)
@@ -705,7 +721,7 @@ class Pet(QWidget):
             painter.translate(22, 28 - 5 * shrink)
             painter.scale(size, size)
             painter.translate(-22, -28)
-        self.draw_walk_frame(painter, (self.frame + self.subframe // 2) % 16)
+        self.draw_walk_frame(painter, self.frame % 16)
 
     def draw_hammock_rest(self, painter):
         painter.translate(22, HAMMOCK_SEAT)
@@ -740,7 +756,7 @@ class Pet(QWidget):
             index = min(4, int(progress / .30 * 5))
         else:
             sheet = self.action_sheets[3]
-            index = min(12, 4 + int((progress - .30) / .70 * 9))
+            index = min(24, 8 + int((progress - .30) / .70 * 17))
             if self.direction < 0:
                 painter.translate(44, 0)
                 painter.scale(-1, 1)
@@ -750,18 +766,23 @@ class Pet(QWidget):
     def draw_roaming(self, painter):
         if self.roam_phase == "climb":
             progress = self.roam_time / self.roam_duration
-            frame = int(self.roam_time * 9) % 8
-            if progress > .5:
-                frame = 7 - frame
+            # Retrace the same pose at the apex even if the climb duration changes.
+            frame = int(min(progress, 1 - progress) * self.roam_duration * 9) % 8
             if self.direction < 0:
                 painter.translate(44, 0)
                 painter.scale(-1, 1)
+            turn = max(0.0, 1 - min(progress, 1 - progress) * 7)
+            turn = turn * turn * (3 - 2 * turn)
+            painter.translate(34.5 - 12.5 * turn, 24 + 5 * turn)
+            painter.rotate(90 * turn)
+            painter.translate(-33.5, -24)
             sheet = self.wall_climb
         else:
             frame = int(self.roam_time * 12) % 16
             sheet = self.right_walk if self.direction > 0 else self.action_sheets[1]
         cell = QRect((frame % 4) * 128, (frame // 4) * 112, 128, 112)
-        painter.drawPixmap(QRect(0, 4, 44, 39), sheet, cell)
+        target = QRectF(0, 4, 44, 39) if self.roam_phase == "climb" else self.action_targets[1]
+        painter.drawPixmap(target, sheet, QRectF(cell))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:

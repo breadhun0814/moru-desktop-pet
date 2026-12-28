@@ -343,11 +343,19 @@ class Subscription:
         if not model:
             model = self.models(account_id, cancel)[0][0]
         check(cancel)
+        from . import i18n
         payload = dict(model=model, store=False, stream=True, input=history,
                        instructions="너는 Windows 데스크톱의 회색 고양이 모루야. 친근한 한국어 냥체로 대답해. "
                                     "한 메시지에 질문이 여럿이면 각각을 빠짐없이 답해. "
                                     "사용자가 원하는 길이와 형식을 따르고, 설명에 필요한 분량을 써. "
                                     "일반 대화 문장은 ‘좋다냥’처럼 끝내고, 코드는 원래 형식을 유지해.")
+        if i18n.language != "ko":
+            target = {"en": "English", "ja": "Japanese", "zh": "Simplified Chinese"}[i18n.language]
+            payload["instructions"] = (
+                f"You are Moru, a friendly Windows desktop pet. Answer in {target} unless the user "
+                "asks for a different language. Answer each question, respect the requested length "
+                "and formatting, and keep code, filenames and paths intact."
+            )
         with self.api_response(account_id, "/responses", cancel, payload=payload) as response:
             return completion(response, cancel)
 

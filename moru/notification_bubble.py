@@ -1,3 +1,5 @@
+from . import i18n
+from .i18n import tr
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
@@ -68,7 +70,7 @@ class NotificationBubble(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         is_download = download_actions is not None
-        self.setWindowTitle("모루 다운로드 마중" if is_download else "모루 알림")
+        self.setWindowTitle(tr("모루 다운로드 마중") if is_download else tr("모루 알림"))
         self.tail_on_left = True
         self.tail_y = 0
         self.setStyleSheet("""
@@ -94,7 +96,7 @@ class NotificationBubble(QWidget):
         header.addWidget(self.text_label(title[:80], "notificationTitle"), 1)
         close = QPushButton("×", objectName="notificationClose")
         close.setFixedSize(28, 28)
-        close.setAccessibleName("다운로드 알림 닫기" if is_download else "알림 닫기")
+        close.setAccessibleName(tr("다운로드 알림 닫기") if is_download else tr("알림 닫기"))
         close.clicked.connect(self.dismissed)
         header.addWidget(close, 0, Qt.AlignTop)
         layout.addLayout(header)
@@ -110,10 +112,10 @@ class NotificationBubble(QWidget):
         actions.setSpacing(8)
         actions.addStretch()
         if alarm:
-            snooze = QPushButton("5분 뒤 다시", objectName="notificationSnooze")
+            snooze = QPushButton(tr("5분 뒤 다시"), objectName="notificationSnooze")
             snooze.clicked.connect(self.snoozed)
             actions.addWidget(snooze)
-        confirm = QPushButton("확인", objectName="notificationConfirm")
+        confirm = QPushButton(tr("확인"), objectName="notificationConfirm")
         confirm.clicked.connect(self.dismissed)
         actions.addWidget(confirm)
         return actions

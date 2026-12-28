@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from . import i18n
+from .i18n import tr
 from dataclasses import replace
 from datetime import date, timedelta
 from uuid import uuid4
@@ -100,7 +102,7 @@ QTreeWidget#reminderList QHeaderView::section {
 
 
 def style_calendar(calendar):
-    calendar.setLocale(QLocale(QLocale.Korean, QLocale.SouthKorea))
+    calendar.setLocale(i18n.locale())
     calendar.setFirstDayOfWeek(Qt.Sunday)
     calendar.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
     calendar.setStyleSheet(CALENDAR_STYLE)
@@ -120,7 +122,7 @@ def schedule_panel():
 
 
 def full_date(day):
-    return f"{day.year}년 {date_label(day)}"
+    return i18n.calendar_date(day, year=True)
 
 
 def paint_chosen_date(painter, rect, day):
@@ -257,7 +259,7 @@ class ReminderEditor(QDialog):
     def __init__(self, parent, day, reminder=None):
         super().__init__(parent)
         editing = reminder is not None
-        caption = "일정 수정" if editing else "새 일정"
+        caption = tr("일정 수정") if editing else tr("새 일정")
         reminder = reminder or Reminder("", day)
         self.setWindowTitle(caption)
         self.setObjectName("reminderEditor")
@@ -271,23 +273,23 @@ class ReminderEditor(QDialog):
         header = ScheduleHeader(self)
         banner = QVBoxLayout(header)
         banner.setContentsMargins(17, 11, 14, 14)
-        header.add_title(banner, caption, self.reject, "일정 입력 닫기")
+        header.add_title(banner, caption, self.reject, tr("일정 입력 닫기"))
         outer.addWidget(header)
         fields, left = schedule_panel()
-        left.addWidget(QLabel("일정 정보", objectName="scheduleSection"))
+        left.addWidget(QLabel(tr("일정 정보"), objectName="scheduleSection"))
         self.form = form = QFormLayout()
         form.setVerticalSpacing(10)
         left.addLayout(form)
         self.title = QLineEdit(reminder.title, objectName="reminderTitle")
         self.title.setMaxLength(80)
-        self.title.setPlaceholderText("예. 결혼기념일")
-        form.addRow("일정 이름", self.title)
+        self.title.setPlaceholderText(tr("예. 결혼기념일"))
+        form.addRow(tr("일정 이름"), self.title)
         self.day = QDateEdit(QDate(reminder.first_day), calendarPopup=True, objectName="reminderDate")
-        self.day.setDisplayFormat("yyyy년 MM월 dd일")
+        self.day.setDisplayFormat(tr("yyyy년 MM월 dd일"))
         self.day.setDateRange(QDate(1900, 1, 1), QDate(9998, 12, 31))
         self.day.setCalendarWidget(DateSelectionCalendar(reminder.first_day, name="editorDatePopup"))
-        form.addRow("날짜", self.day)
-        self.yearly = QCheckBox("같은 날짜에 매년 반복", objectName="reminderYearly")
+        form.addRow(tr("날짜"), self.day)
+        self.yearly = QCheckBox(tr("같은 날짜에 매년 반복"), objectName="reminderYearly")
         # The Windows dark indicator can disappear against the editor's light form.
         indicator_style = QStyleFactory.create("Fusion")
         indicator_style.setParent(self.yearly)
@@ -295,18 +297,18 @@ class ReminderEditor(QDialog):
         self.yearly.setChecked(reminder.yearly)
         form.addRow(self.yearly)
         self.advance = QComboBox(objectName="reminderLead")
-        for name, offset in (("알림 끄기", None), ("당일", 0), ("하루 전과 당일", 1),
-                             ("3일 전과 당일", 3), ("7일 전과 당일", 7), ("30일 전과 당일", 30)):
+        for name, offset in ((tr("알림 끄기"), None), (tr("당일"), 0), (tr("하루 전과 당일"), 1),
+                             (tr("3일 전과 당일"), 3), (tr("7일 전과 당일"), 7), (tr("30일 전과 당일"), 30)):
             self.advance.addItem(name, offset)
         if self.advance.findData(reminder.ahead) < 0:
-            self.advance.addItem(f"{reminder.ahead}일 전과 당일", reminder.ahead)
+            self.advance.addItem(tr("{n}일 전과 당일").format(n=reminder.ahead), reminder.ahead)
         self.advance.setCurrentIndex(self.advance.findData(reminder.ahead))
-        form.addRow("알림", self.advance)
+        form.addRow(tr("알림"), self.advance)
         self.at = QTimeEdit(QTime(reminder.at), objectName="reminderTime")
         self.at.setDisplayFormat("HH:mm")
         self.at.setEnabled(self.advance.currentData() is not None)
         self.advance.currentIndexChanged.connect(lambda: self.at.setEnabled(self.advance.currentData() is not None))
-        form.addRow("알림 시각", self.at)
+        form.addRow(tr("알림 시각"), self.at)
         self.batch_dates = QListWidget(objectName="batchDates")
         self.batch_started = False
         self.manual_days = set()
@@ -315,7 +317,7 @@ class ReminderEditor(QDialog):
         self.range_end = None
         self.range_warning = ""
         self.shown_batch = ()
-        self.batch_dates.setAccessibleName("선택한 날짜 목록")
+        self.batch_dates.setAccessibleName(tr("선택한 날짜 목록"))
         self.batch_dates.setMinimumHeight(70)
         self.batch_dates.setMaximumHeight(120)
         self.batch_dates.itemClicked.connect(self.jump_to_picked_day)
@@ -324,21 +326,21 @@ class ReminderEditor(QDialog):
 
         date_panel, right = schedule_panel()
         picker_bar = QHBoxLayout()
-        picker_bar.addWidget(QLabel("날짜 선택", objectName="scheduleSection"))
+        picker_bar.addWidget(QLabel(tr("날짜 선택"), objectName="scheduleSection"))
         picker_bar.addStretch()
         self.mode = QComboBox(objectName="editorDateMode")
-        self.mode.setAccessibleName("날짜 선택 방식")
-        self.mode.addItems(["하루", "여러 날짜"])
+        self.mode.setAccessibleName(tr("날짜 선택 방식"))
+        self.mode.addItems([tr("하루"), tr("여러 날짜")])
         self.mode.setVisible(not editing)
         picker_bar.addWidget(self.mode)
         right.addLayout(picker_bar)
         self.selection_method = QComboBox(objectName="editorSelectionMethod")
-        self.selection_method.setAccessibleName("여러 날짜 선택 방법")
-        self.selection_method.addItem("날짜 하나씩 선택", "days")
-        self.selection_method.addItem("기간 선택 · 시작일과 종료일", "range")
+        self.selection_method.setAccessibleName(tr("여러 날짜 선택 방법"))
+        self.selection_method.addItem(tr("날짜 하나씩 선택"), "days")
+        self.selection_method.addItem(tr("기간 선택 · 시작일과 종료일"), "range")
         right.addWidget(self.selection_method)
         self.calendar = DateSelectionCalendar(reminder.first_day)
-        self.calendar.setAccessibleName("일정을 등록할 날짜")
+        self.calendar.setAccessibleName(tr("일정을 등록할 날짜"))
         right.addWidget(self.calendar, 1)
         self.selection = QLabel(objectName="editorSelection")
         self.selection.setWordWrap(True)
@@ -347,8 +349,8 @@ class ReminderEditor(QDialog):
         self.hint = QLabel(objectName="editorHint")
         self.hint.setWordWrap(True)
         tools.addWidget(self.hint, 1)
-        self.clear = QPushButton("초기화", objectName="clearDates", clicked=self.clear_dates)
-        self.clear.setAccessibleName("선택한 날짜 초기화")
+        self.clear = QPushButton(tr("초기화"), objectName="clearDates", clicked=self.clear_dates)
+        self.clear.setAccessibleName(tr("선택한 날짜 초기화"))
         tools.addWidget(self.clear)
         right.addLayout(tools)
         body = QHBoxLayout()
@@ -359,8 +361,8 @@ class ReminderEditor(QDialog):
 
         controls = QHBoxLayout()
         controls.addStretch()
-        controls.addWidget(QPushButton("취소", objectName="editorCancel", clicked=self.reject))
-        self.save = QPushButton("저장", objectName="send", clicked=self.accept)
+        controls.addWidget(QPushButton(tr("취소"), objectName="editorCancel", clicked=self.reject))
+        self.save = QPushButton(tr("저장"), objectName="send", clicked=self.accept)
         self.save.setMinimumWidth(104)
         self.save.setDefault(True)
         controls.addWidget(self.save)
@@ -428,7 +430,7 @@ class ReminderEditor(QDialog):
         start, end = sorted((self.range_start, picked))
         count = (end - start).days + 1
         if count > MAX_RANGE_DAYS:
-            self.range_warning = f"한 번에 {MAX_RANGE_DAYS:,}일까지 선택할 수 있어요. 종료일을 다시 골라 주세요."
+            self.range_warning = tr("한 번에 {n}일까지 선택할 수 있어요. 종료일을 다시 골라 주세요.").format(n=f"{MAX_RANGE_DAYS:,}")
             return
         self.range_start, self.range_end = start, end
         self.range_days.update(start + timedelta(days=offset) for offset in range(count))
@@ -463,13 +465,13 @@ class ReminderEditor(QDialog):
         self.selection.setMinimumHeight(51 if complete_range else 0)
         if self.is_range():
             if complete_range:
-                heading = f"기간 시작  ·  {full_date(self.range_start)}\n기간 종료  ·  {full_date(self.range_end)}"
+                heading = f"{tr('기간 시작')}  ·  {full_date(self.range_start)}\n{tr('기간 종료')}  ·  {full_date(self.range_end)}"
             elif self.range_start is not None:
-                heading = f"시작일  ·  {full_date(self.range_start)}"
+                heading = f"{tr('시작일')}  ·  {full_date(self.range_start)}"
             else:
-                heading = "기간을 선택해 주세요"
+                heading = tr("기간을 선택해 주세요")
         else:
-            heading = f"{'보고 있는 날짜' if multiple else '선택한 날짜'}  ·  {full_date(selected)}"
+            heading = f"{tr('보고 있는 날짜') if multiple else tr('선택한 날짜')}  ·  {full_date(selected)}"
         self.selection.setText(heading)
         self.calendar.updateCells()
         if multiple:
@@ -482,12 +484,12 @@ class ReminderEditor(QDialog):
                     item = QListWidgetItem(full_date(day), self.batch_dates)
                     item.setData(Qt.UserRole, day)
             if self.is_range() and self.range_end is None:
-                hint = self.range_warning or ("종료일을 눌러 주세요." if self.range_start else "시작일을 눌러 주세요.")
+                hint = self.range_warning or (tr("종료일을 눌러 주세요.") if self.range_start else tr("시작일을 눌러 주세요."))
             else:
-                action = "새 기간을 고르려면 날짜를 누르세요" if self.is_range() else "다시 누르면 해제"
-                amount = f"{len(chosen)}일 선택"
+                action = tr("새 기간을 고르려면 날짜를 누르세요") if self.is_range() else tr("다시 누르면 해제")
+                amount = tr("{n}일 선택").format(n=len(chosen))
                 if len(days) < len(chosen):
-                    amount += f" · 같은 월·일을 합쳐 {len(days)}일 저장"
+                    amount += " · " + tr("같은 월·일을 합쳐 {n}일 저장").format(n=len(days))
                 hint = f"{amount} · {action}"
             self.hint.setText(hint)
         else:
@@ -499,7 +501,7 @@ class ReminderEditor(QDialog):
     def update_save(self, *_args):
         count = len(self.picked_days())
         self.save.setEnabled(bool(self.title.text().strip()) and count > 0)
-        self.save.setText(f"{count}일 저장" if self.calendar.multiple and count else "저장")
+        self.save.setText(tr("{n}일 저장").format(n=count) if self.calendar.multiple and count else tr("저장"))
 
     def reminders(self):
         return [Reminder(self.title.text().strip(), day, self.yearly.isChecked(),
@@ -514,7 +516,7 @@ class ReminderDialog(QDialog):
         self.changed = changed
         self.today = today
         self.shown_today = today()
-        self.setWindowTitle("모루 일정 관리")
+        self.setWindowTitle(tr("모루 일정 관리"))
         self.setObjectName("reminderManager")
         self.setWindowFlag(Qt.FramelessWindowHint)
         self.setSizeGripEnabled(True)
@@ -528,9 +530,9 @@ class ReminderDialog(QDialog):
         body.setSpacing(12)
         calendar_panel, left = schedule_panel()
         calendar_bar = QHBoxLayout()
-        calendar_bar.addWidget(QLabel("달력", objectName="scheduleSection"))
+        calendar_bar.addWidget(QLabel(tr("달력"), objectName="scheduleSection"))
         calendar_bar.addStretch()
-        calendar_bar.addWidget(QPushButton("오늘로 이동", objectName="reminderToday", clicked=self.go_today))
+        calendar_bar.addWidget(QPushButton(tr("오늘로 이동"), objectName="reminderToday", clicked=self.go_today))
         left.addLayout(calendar_bar)
         self.calendar = ScheduleCalendar()
         self.calendar.setDateRange(QDate(1900, 1, 1), QDate(9998, 12, 31))
@@ -542,23 +544,23 @@ class ReminderDialog(QDialog):
         left.addWidget(self.selected_heading)
         legend = QLabel(objectName="calendarLegend")
         legend.setTextFormat(Qt.RichText)
-        legend.setText('<span style="color:#a8436c">●</span> 오늘　 <span style="color:#7748a0">●</span> 일정 있는 날')
+        legend.setText('<span style="color:#a8436c">●</span> ' + tr("오늘") + '　 <span style="color:#7748a0">●</span> ' + tr("일정 있는 날"))
         left.addWidget(legend)
         body.addWidget(calendar_panel, 1)
         list_panel, right = schedule_panel()
         schedule_bar = QHBoxLayout()
-        schedule_bar.addWidget(QLabel("일정 목록", objectName="scheduleSection"))
+        schedule_bar.addWidget(QLabel(tr("일정 목록"), objectName="scheduleSection"))
         schedule_bar.addStretch()
-        add = QPushButton("＋ 새 일정", objectName="reminderAdd", clicked=self.add)
-        add.setAccessibleName("새 일정")
+        add = QPushButton(tr("＋ 새 일정"), objectName="reminderAdd", clicked=self.add)
+        add.setAccessibleName(tr("새 일정"))
         schedule_bar.addWidget(add)
         right.addLayout(schedule_bar)
         self.scope = QComboBox(objectName="reminderScope")
-        self.scope.addItem("전체 일정", "all")
-        self.scope.addItem("선택한 날짜", "day")
+        self.scope.addItem(tr("전체 일정"), "all")
+        self.scope.addItem(tr("선택한 날짜"), "day")
         right.addWidget(self.scope)
         self.items = QTreeWidget(objectName="reminderList")
-        self.items.setHeaderLabels(["일정", "날짜", "남은 날"])
+        self.items.setHeaderLabels([tr("일정"), tr("날짜"), tr("남은 날")])
         self.items.setRootIsDecorated(False)
         self.items.setUniformRowHeights(True)
         self.items.setAlternatingRowColors(True)
@@ -575,8 +577,8 @@ class ReminderDialog(QDialog):
         right.addWidget(self.detail)
         buttons = QHBoxLayout()
         buttons.addStretch()
-        self.edit = QPushButton("수정", objectName="reminderEdit", clicked=self.change)
-        self.remove = QPushButton("삭제", objectName="reminderDelete", clicked=self.delete)
+        self.edit = QPushButton(tr("수정"), objectName="reminderEdit", clicked=self.change)
+        self.remove = QPushButton(tr("삭제"), objectName="reminderDelete", clicked=self.delete)
         buttons.addWidget(self.edit)
         buttons.addWidget(self.remove)
         right.addLayout(buttons)
@@ -597,12 +599,12 @@ class ReminderDialog(QDialog):
         layout = QVBoxLayout(header)
         layout.setContentsMargins(19, 11, 15, 13)
         layout.setSpacing(9)
-        header.add_title(layout, "모루 일정 관리", self.accept, "일정 관리 닫기")
+        header.add_title(layout, tr("모루 일정 관리"), self.accept, tr("일정 관리 닫기"))
         summary = QHBoxLayout()
         summary.setSpacing(17)
         current = QVBoxLayout()
         current.setSpacing(2)
-        current.addWidget(QLabel("오늘", objectName="todayCaption"))
+        current.addWidget(QLabel(tr("오늘"), objectName="todayCaption"))
         self.current_date = QLabel(objectName="scheduleTodayDate")
         current.addWidget(self.current_date)
         self.current_meta = QLabel(objectName="scheduleTodayMeta")
@@ -613,7 +615,7 @@ class ReminderDialog(QDialog):
         upcoming.setSpacing(4)
         upcoming.setContentsMargins(13, 8, 13, 9)
         next_top = QHBoxLayout()
-        next_top.addWidget(QLabel("다가오는 일정", objectName="nextCaption"))
+        next_top.addWidget(QLabel(tr("다가오는 일정"), objectName="nextCaption"))
         next_top.addStretch()
         self.next_badge = QLabel(objectName="nextCountdown")
         next_top.addWidget(self.next_badge)
@@ -668,7 +670,7 @@ class ReminderDialog(QDialog):
         previous = selected_key or self.selected_key()
         today = self.today()
         selected = self.calendar.selectedDate().toPython()
-        self.selected_heading.setText(f"선택한 날짜  ·  {full_date(selected)}")
+        self.selected_heading.setText(f"{tr('선택한 날짜')}  ·  {full_date(selected)}")
         reminders = read_reminders(self.records)
         rows = ordered_reminders(reminders, today)
         if self.scope.currentData() == "day":
@@ -680,7 +682,7 @@ class ReminderDialog(QDialog):
             formatted_day = target.isoformat()
             item = QTreeWidgetItem([reminder.title, formatted_day, countdown(target, today)])
             item.setData(0, Qt.UserRole, key)
-            tooltip = reminder.title + (" · 매년 반복" if reminder.yearly else "")
+            tooltip = reminder.title + (" · " + tr("매년 반복") if reminder.yearly else "")
             item.setToolTip(0, tooltip)
             if target >= today:
                 item.setForeground(2, QColor("#66459a"))
@@ -688,20 +690,20 @@ class ReminderDialog(QDialog):
             if key == previous:
                 self.items.setCurrentItem(item)
         self.empty.setVisible(not rows)
-        self.empty.setText(f"{date_label(selected)}에 등록된 일정이 없어요." if self.scope.currentData() == "day" else
-                           "달력에서 날짜를 고르고 새 일정을 추가해 보세요.")
+        self.empty.setText(tr("{date}에 등록된 일정이 없어요.").format(date=date_label(selected)) if self.scope.currentData() == "day" else
+                           tr("달력에서 날짜를 고르고 새 일정을 추가해 보세요."))
         self.refresh_buttons()
 
     def refresh(self, key=None):
         today = self.today()
         weekday = self.calendar.locale().dayName(today.isoweekday(), QLocale.LongFormat)
-        self.current_date.setText(f"{today.month}월 {today.day}일")
-        self.current_meta.setText(f"{today.year}년 · {weekday}")
+        self.current_date.setText(i18n.calendar_date(today, weekday=False))
+        self.current_meta.setText(self.calendar.locale().toString(QDate(today.year, 1, 1), {"ko":"yyyy년","en":"yyyy"}.get(i18n.language,"yyyy年")) + " · " + weekday)
         rows = ordered_reminders(read_reminders(self.records), today)
         upcoming = next((row for row in rows if row[2] >= today), None)
         self.next_badge.setVisible(upcoming is not None)
         self.next_badge.setText(countdown(upcoming[2], today) if upcoming else "")
-        title = upcoming[1].title if upcoming else "다가오는 일정이 없어요"
+        title = upcoming[1].title if upcoming else tr("다가오는 일정이 없어요")
         self.next_label.setText(title)
         self.next_label.setToolTip(title)
         self.next_date.setText(date_label(upcoming[2]) if upcoming else "")
@@ -725,14 +727,14 @@ class ReminderDialog(QDialog):
         self.remove.setEnabled(enabled)
         self.detail.setVisible(enabled)
         if record:
-            repeat = "매년 반복" if record.yearly else "한 번"
+            repeat = tr("매년 반복") if record.yearly else tr("한 번")
             when = record.at.strftime("%H:%M")
             if record.ahead is None:
-                alert = "알림 꺼짐"
+                alert = tr("알림 꺼짐")
             elif record.ahead:
-                alert = f"{record.ahead}일 전과 당일 {when} 알림"
+                alert = tr("{n}일 전과 당일").format(n=record.ahead) + " " + when
             else:
-                alert = f"당일 {when} 알림"
+                alert = tr("당일") + " " + when
             self.detail.setText(f"{repeat} · {alert}")
 
     def add(self):
@@ -770,11 +772,11 @@ class ReminderDialog(QDialog):
         item = self.items.currentItem()
         if key is None or item is None:
             return
-        prompt = QMessageBox(QMessageBox.Question, "일정 삭제", f"‘{item.text(0)}’ 일정을 삭제할까요?",
+        prompt = QMessageBox(QMessageBox.Question, tr("일정 삭제"), tr("‘{name}’ 일정을 삭제할까요?").format(name=item.text(0)),
                              QMessageBox.Yes | QMessageBox.No, self)
         prompt.setTextFormat(Qt.PlainText)
-        prompt.button(QMessageBox.Yes).setText("삭제")
-        prompt.button(QMessageBox.No).setText("취소")
+        prompt.button(QMessageBox.Yes).setText(tr("삭제"))
+        prompt.button(QMessageBox.No).setText(tr("취소"))
         prompt.setDefaultButton(QMessageBox.No)
         if prompt.exec() == QMessageBox.Yes:
             self.records.pop(key, None)

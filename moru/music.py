@@ -1,3 +1,5 @@
+from . import i18n
+from .i18n import tr
 from pathlib import Path
 from time import monotonic
 import random
@@ -7,6 +9,7 @@ from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout,
     QHBoxLayout, QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget, QProgressBar)
 
+from . import maltese
 from .music_audio import APPS, Monitor, Track
 
 NAMES = "헤드폰 꺼내기|양손으로 착용|눈 감고 감상|고개 끄덕|좌우 살랑|꼬리 지휘자|앞발 톡톡|양손 번쩍|통통 점프|헤드폰 고쳐 쓰기|멈칫 갸웃|헤드폰 정리|어깨 들썩|엇박 두 번 톡|좌우 스텝|앞발 교차|한 손 디제잉|박수 짝짝|웨이브|한쪽 귀로 듣기|드럼 솔로|디스코 콕콕|빙글 헤드롤|두 박자 쭉".split("|")
@@ -35,18 +38,19 @@ def settings(raw):
     return cfg
 
 
-def sheet(n, color, notes):
-    image = QImage(str(BASE / f"{n}.png"))
+def sheet(n, color, notes, character="moru"):
+    directory = maltese.directory(character) / "music" if character in maltese.NAMES else BASE
+    image = QImage(str(directory / f"{n}.png"))
     if color != "보라":
         # Replace exact palette entries on a lossless indexed sheet.
         for source, target in zip(COLORS["보라"], COLORS[color]):
             if QColor(source).rgba() in image.colorTable():
                 image.setColor(image.colorTable().index(QColor(source).rgba()), QColor(target).rgba())
     pix = QPixmap.fromImage(image)
-    if notes and (BASE / f"{n}-notes.png").exists():
+    if notes and (directory / f"{n}-notes.png").exists():
         from PySide6.QtGui import QPainter
         painter = QPainter(pix)
-        painter.drawPixmap(0, 0, QPixmap(str(BASE / f"{n}-notes.png")))
+        painter.drawPixmap(0, 0, QPixmap(str(directory / f"{n}-notes.png")))
         painter.end()
     return pix
 
@@ -81,16 +85,16 @@ class Music(QObject):
             self.monitor.close()
 
     def menu(self, parent):
-        menu = parent.addMenu("음악 감상")
-        self.toggle = menu.addAction("음악 모션 사용")
+        menu = parent.addMenu(tr("음악 감상"))
+        self.toggle = menu.addAction(tr("음악 모션 사용"))
         self.toggle.setCheckable(True)
         self.toggle.setChecked(self.cfg["enabled"])
         self.toggle.triggered.connect(lambda state:self.apply(dict(self.cfg,enabled=state)))
-        self.start_button = menu.addAction("음악 감상 시작", self.start)
-        self.stop_button = menu.addAction("음악 감상 중지", self.stop)
+        self.start_button = menu.addAction(tr("음악 감상 시작"), self.start)
+        self.stop_button = menu.addAction(tr("음악 감상 중지"), self.stop)
         menu.addSeparator()
-        menu.addAction("음악 모션 보기", lambda:self.edit(True))
-        menu.addAction("음악 감상 설정", lambda:self.edit())
+        menu.addAction(tr("음악 모션 보기"), lambda:self.edit(True))
+        menu.addAction(tr("음악 감상 설정"), lambda:self.edit())
         menu.aboutToShow.connect(self.buttons)
 
     def buttons(self):
@@ -119,7 +123,7 @@ class Music(QObject):
 
     def busy(self):
         c,p = self.c,self.pet
-        return (not p.isVisible() or p.dragged or p.landing_tick is not None or c.furniture_in_use()
+        return (not p.isVisible() or p.yard or p.dragged or p.landing_tick is not None or c.furniture_in_use()
                 or c.toy_follow.isActive() or c.ball_timer.isActive() or c.icon_trip or c.portal_trip
                 or c.tunnel_trip or p.ghost or c.manual_walk or p.stage != "idle" or (p.action and not p.auto_action))
 
@@ -128,7 +132,7 @@ class Music(QObject):
             return
         if self.busy():
             if not auto:
-                self.c.tray.showMessage("음악 감상", "모루가 쉬거나 다른 행동을 끝내면 다시 시작해 주세요.")
+                self.c.tray.showMessage(tr("음악 감상"), "모루가 쉬거나 다른 행동을 끝내면 다시 시작해 주세요.")
             return
         self.c.record_pet_activity()
         self.c.random_timer.stop()
@@ -195,7 +199,7 @@ class Music(QObject):
         if self.n not in self.cache:
             if len(self.cache)>=5:
                 self.cache.pop(next(iter(self.cache)))
-            self.cache[self.n] = sheet(self.n,self.cfg["color"],self.cfg["notes"])
+            self.cache[self.n] = sheet(self.n,self.cfg["color"],self.cfg["notes"],self.pet.character)
         self.pet.music_frame = (self.cache[self.n],cell(int(self.position*8)%32))
         self.pet.update()
 
@@ -291,7 +295,7 @@ class Music(QObject):
             return
         if not self.popup:
             self.popup = QDialog(self.pet,Qt.Tool | Qt.WindowStaysOnTopHint)
-            self.popup.setWindowTitle("모루 · 음악 감상")
+            self.popup.setWindowTitle(tr("모루 · 음악 감상"))
             self.popup.setFixedWidth(300)
             layout = QVBoxLayout(self.popup)
             self.track_label = QLabel()
@@ -303,7 +307,7 @@ class Music(QObject):
             row = QHBoxLayout()
             layout.addLayout(row)
             self.controls = {}
-            for cmd,label in (("previous","이전 곡"),("toggle","재생"),("next","다음 곡")):
+            for cmd,label in (("previous",tr("이전 곡")),("toggle",tr("재생")),("next",tr("다음 곡"))):
                 btn = QPushButton(label)
                 self.controls[cmd] = btn
                 btn.clicked.connect(lambda _,k=cmd:self.monitor.commands.put((self.monitor.track,k)))
@@ -317,11 +321,11 @@ class Music(QObject):
         self.popup.show()
 
     def refresh_player(self, track):
-        summary = ("감지 " if self.estimated else "기본 ") + f"{self.tempo} BPM · {NAMES[self.n-71]}"
+        summary = (tr("감지") + " " if self.estimated else tr("기본") + " ") + f"{self.tempo} BPM · {tr(NAMES[self.n-71])}"
         if self.cfg["title"] and track.title:
             summary = (track.title+"  "+track.artist)[:90]+"\n"+summary
         elif not track.app:
-            summary += "\n선택한 앱의 재생 정보가 없어요."
+            summary += "\n" + tr("선택한 앱의 재생 정보가 없어요.")
         problem = track.error or getattr(self.monitor,"audio_error","")
         self.track_label.setText(summary+("\n"+problem if problem else ""))
         self.bar.setVisible(track.length>0)
@@ -331,11 +335,11 @@ class Music(QObject):
             self.bar.setFormat(f"{int(track.position)//60}:{int(track.position)%60:02} / {int(track.length)//60}:{int(track.length)%60:02}")
         for cmd,btn in self.controls.items():
             btn.setEnabled(cmd in track.controls)
-        self.controls["toggle"].setText("일시정지" if track.playing else "재생")
+        self.controls["toggle"].setText(tr("일시정지") if track.playing else tr("재생"))
 
     def edit(self, motions=False, parent=None):
         d = QDialog(parent or self.pet)
-        d.setWindowTitle("모루 · 음악 감상 설정")
+        d.setWindowTitle(tr("모루 · 음악 감상 설정"))
         layout = QVBoxLayout(d)
         layout.setSpacing(12)
         cfg = self.cfg
@@ -343,32 +347,32 @@ class Music(QObject):
             w = QCheckBox(label)
             w.setChecked(value)
             return w
-        enabled = check("음악 모션 사용", cfg["enabled"])
+        enabled = check(tr("음악 모션 사용"), cfg["enabled"])
         enabled.setObjectName("musicEnabled")
         layout.addWidget(enabled)
         tabs = QTabWidget()
         layout.addWidget(tabs)
         page = QWidget()
-        tabs.addTab(page,"감상 설정")
+        tabs.addTab(page,tr("감상 설정"))
         form = QVBoxLayout(page)
         form.setSpacing(12)
         options = {}
-        for key,label in (("auto","선택한 앱이 5초간 재생되면 자동 시작"),("sync","스피커 출력으로 박자 추정"),
-                          ("adaptive","빠르기와 강도에 맞춰 동작 선택"),("notes","음표 효과"),("title","미니 플레이어에 곡명과 가수 표시")):
+        for key,label in (("auto",tr("선택한 앱이 5초간 재생되면 자동 시작")),("sync",tr("스피커 출력으로 박자 추정")),
+                          ("adaptive",tr("빠르기와 강도에 맞춰 동작 선택")),("notes",tr("음표 효과")),("title",tr("미니 플레이어에 곡명과 가수 표시"))):
             options[key] = check(label,cfg[key])
             form.addWidget(options[key])
         auto = options["auto"]
         auto.setObjectName("musicAuto")
         auto.toggled.connect(lambda on: enabled.setChecked(True) if on else None)
         enabled.toggled.connect(lambda on: auto.setChecked(False) if not on else None)
-        form.addWidget(QLabel("감지할 앱"))
+        form.addWidget(QLabel(tr("감지할 앱")))
         apps = {}
         grid = QGridLayout()
         form.addLayout(grid)
         for i,(k,label) in enumerate(APPS.items()):
-            apps[k] = check(label,k in cfg["apps"])
+            apps[k] = check(tr(label),k in cfg["apps"])
             grid.addWidget(apps[k],i//2,i%2)
-        note = QLabel("브라우저에서 YouTube Music이 별도 앱으로 표시되지 않으면 해당 브라우저를 선택하세요. 일반 영상도 감지될 수 있어요. 박자 분석에는 다른 앱의 소리도 섞일 수 있으며 소리를 저장하거나 전송하지 않아요.")
+        note = QLabel(tr("브라우저에서 YouTube Music이 별도 앱으로 표시되지 않으면 해당 브라우저를 선택하세요. 일반 영상도 감지될 수 있어요. 박자 분석에는 다른 앱의 소리도 섞일 수 있으며 소리를 저장하거나 전송하지 않아요."))
         note.setWordWrap(True)
         note.setStyleSheet("color:#6c617c; font-size:12px")
         form.addWidget(note)
@@ -376,18 +380,18 @@ class Music(QObject):
         grid = QGridLayout()
         form.addLayout(grid)
         for i,(k,title,items,unit) in enumerate((
-                ("color","헤드폰",COLORS,""),("beats","동작 변경",(4,8,16),"박자"),
-                ("delay","정지 후 대기",(5,10,15,30),"초"),("bpm","기본 빠르기",(60,80,100,120,140,160,180)," BPM"))):
+                ("color",tr("헤드폰"),COLORS,""),("beats",tr("동작 변경"),(4,8,16),tr("박자")),
+                ("delay",tr("정지 후 대기"),(5,10,15,30),tr("초")),("bpm",tr("기본 빠르기"),(60,80,100,120,140,160,180)," BPM"))):
             box = QComboBox()
             for v in items:
-                box.addItem(str(v)+unit,v)
+                box.addItem(tr(str(v)) + ((" " if i18n.language == "en" else "") + unit if unit == tr("초") else unit), v)
             box.setCurrentIndex(box.findData(cfg[k]))
             fields[k] = box
             grid.addWidget(QLabel(title),i,0)
             grid.addWidget(box,i,1)
         form.addStretch()
         page = QWidget()
-        tabs.addTab(page,"모션 선택 · 24개")
+        tabs.addTab(page,tr("모션 선택 · 24개"))
         column = QVBoxLayout(page)
         row = QHBoxLayout()
         column.addLayout(row)
@@ -399,7 +403,7 @@ class Music(QObject):
         name = QLabel()
         side.addWidget(name)
         checks = {}
-        for state,label in [(True,"모두 켜기"),(False,"모두 끄기")]:
+        for state,label in [(True,tr("모두 켜기")),(False,tr("모두 끄기"))]:
             button = QPushButton(label)
             button.clicked.connect(lambda _,s=state:[w.setChecked(s) for w in checks.values()])
             side.addWidget(button)
@@ -409,21 +413,21 @@ class Music(QObject):
         for title,numbers in GROUPS.items():
             grid = QGridLayout()
             column.addLayout(grid)
-            heading = QLabel(title)
+            heading = QLabel(tr(title))
             heading.setStyleSheet("font-weight:bold;color:#70549b")
             grid.addWidget(heading,0,0,1,3)
             for j,n in enumerate(numbers):
-                w = check(NAMES[n-71], n not in cfg["off"])
+                w = check(tr(NAMES[n-71]), n not in cfg["off"])
                 w.setObjectName(f"motion{n}")
                 w.clicked.connect(lambda _,v=n:preview(v))
                 checks[n] = w
                 grid.addWidget(w,1+j//3,j%3)
-        column.addWidget(QLabel("체크하면 사용하고, 해제하면 건너뛰어요. 클릭한 동작은 위에서 미리 볼 수 있어요."))
+        column.addWidget(QLabel(tr("체크하면 사용하고, 해제하면 건너뛰어요. 클릭한 동작은 위에서 미리 볼 수 있어요.")))
         status = QLabel()
         layout.addWidget(status)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Save).setText("저장")
-        buttons.button(QDialogButtonBox.Cancel).setText("취소")
+        buttons.button(QDialogButtonBox.Save).setText(tr("저장"))
+        buttons.button(QDialogButtonBox.Cancel).setText(tr("취소"))
         buttons.accepted.connect(d.accept)
         buttons.rejected.connect(d.reject)
         layout.addWidget(buttons)
@@ -431,21 +435,21 @@ class Music(QObject):
         def update():
             count = sum(checks[n].isChecked() for n in RHYTHM)
             if not enabled.isChecked():
-                status.setText("음악 모션이 꺼져 있어요. 자동 시작을 선택하면 함께 켜져요.")
+                status.setText(tr("음악 모션이 꺼져 있어요. 자동 시작을 선택하면 함께 켜져요."))
             elif not count:
-                status.setText("리듬 동작을 하나 이상 선택해야 감상을 시작할 수 있어요.")
+                status.setText(tr("리듬 동작을 하나 이상 선택해야 감상을 시작할 수 있어요."))
             elif auto.isChecked() and not any(w.isChecked() for w in apps.values()):
-                status.setText("자동 시작할 앱을 선택하세요. 유튜브는 사용 중인 브라우저도 체크하세요.")
+                status.setText(tr("자동 시작할 앱을 선택하세요. 유튜브는 사용 중인 브라우저도 체크하세요."))
             else:
-                mode = "자동 시작 켜짐" if auto.isChecked() else "수동 시작"
-                status.setText(f"{mode}   ·   리듬 동작 {count} / 19개 사용")
+                mode = tr("자동 시작 켜짐") if auto.isChecked() else tr("수동 시작")
+                status.setText(f"{mode}   ·   {tr('리듬 동작')} {count} / 19")
             if tabs.currentIndex()!=1:
                 return
             n,start = selected
             key = (n,fields["color"].currentData(),options["notes"].isChecked())
             if key!=last[0]:
-                last[:] = [key,sheet(*key)]
-            name.setText(f"{n}   {NAMES[n-71]}")
+                last[:] = [key,sheet(*key,character=self.pet.character)]
+            name.setText(f"{n}   {tr(NAMES[n-71])}")
             idx = int((monotonic()-start)*fields["bpm"].currentData()*8/60)%32
             view.setPixmap(last[1].copy(cell(idx)).scaled(view.size()))
         tabs.setCurrentIndex(int(motions))

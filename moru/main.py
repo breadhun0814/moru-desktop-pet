@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from . import i18n
+from .i18n import tr
 import ctypes
 import json
 from math import ceil, hypot, pi, sin
@@ -27,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from .alarms import alarm_timestamp, next_occurrence, parse_alarm
 from .ball_motion import BallRoll
+from . import maltese
 from .music import Music
 from .cat_tower import CatBall, CatHammock, CatTeaser, CatTower, CatTunnel, CatWheel
 from .chatgpt import ChatGPTError, Subscription
@@ -241,8 +244,8 @@ class FileSearchResults(QWidget):
         self.navigation = QWidget()
         controls = QHBoxLayout(self.navigation)
         controls.setContentsMargins(0, 0, 0, 0)
-        self.previous_button = button("이전 10개", self.previous_page, "previousFilePage")
-        self.next_button = button("다음 10개", self.next_page, "nextFilePage")
+        self.previous_button = button(tr("이전 10개"), self.previous_page, "previousFilePage")
+        self.next_button = button(tr("다음 10개"), self.next_page, "nextFilePage")
         self.page_status = label("", "sub")
         self.page_status.setAlignment(Qt.AlignCenter)
         controls.addWidget(self.previous_button)
@@ -260,7 +263,7 @@ class FileSearchResults(QWidget):
             row.deleteLater()
         last_rank = page.offset + len(page.candidates)
         if not page.candidates:
-            self.rows.addWidget(label(page.message, "sub"))
+            self.rows.addWidget(label(tr(page.message), "sub"))
         for rank, item in enumerate(page.candidates, page.offset + 1):
             doc = item.doc
             row = QFrame(objectName="fileResult")
@@ -274,18 +277,18 @@ class FileSearchResults(QWidget):
             details.addWidget(number)
             filename = FileNameLabel(doc.path.name)
             if item.semantic:
-                filename.setToolTip(f"{doc.path.name}\n파일명의 뜻이 비슷해서 추천했어요.")
+                filename.setToolTip(doc.path.name + "\n" + tr("파일명의 뜻이 비슷해서 추천했어요."))
             details.addWidget(filename, 1)
             if page.search_order == "date":
                 try:
                     stamp = datetime.fromtimestamp(doc.modified / 1_000_000_000).strftime("%Y-%m-%d")
                 except (OSError, OverflowError, ValueError):
-                    stamp = "날짜 없음"
+                    stamp = tr("날짜 없음")
                 details.addWidget(label(stamp, "fileResultRank"))
             elif page.search_order == "size":
                 details.addWidget(label(QLocale().formattedDataSize(doc.size), "fileResultRank"))
-            choose = button("선택", lambda checked=False, doc=doc: self.selected.emit(doc), "choose")
-            choose.setAccessibleName(f"{rank}번 {doc.path.name} 선택")
+            choose = button(tr("선택"), lambda checked=False, doc=doc: self.selected.emit(doc), "choose")
+            choose.setAccessibleName(f"{rank}. {doc.path.name} · {tr('선택')}")
             choose.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             details.addWidget(choose)
             self.rows.addWidget(row)
@@ -293,7 +296,7 @@ class FileSearchResults(QWidget):
         self.navigation.setVisible(len(self.pages) > 1 or page.has_more)
         self.previous_button.setEnabled(self.page_index > 0)
         self.next_button.setEnabled(self.page_index + 1 < len(self.pages) or page.has_more)
-        self.page_status.setText(f"{page.offset + 1}–{last_rank}번" if page.candidates else "")
+        self.page_status.setText(f"{page.offset + 1}–{last_rank}" + ("번" if i18n.language == "ko" else "") if page.candidates else "")
 
     def previous_page(self):
         if not self.loading and self.page_index > 0:
@@ -310,7 +313,7 @@ class FileSearchResults(QWidget):
             self.loading = True
             self.previous_button.setEnabled(False)
             self.next_button.setEnabled(False)
-            self.page_status.setText("다음 목록 찾는 중…")
+            self.page_status.setText(tr("다음 목록 찾는 중…"))
             self.more_requested.emit(frozenset(item.doc.path for page in self.pages for item in page.candidates))
 
     def begin_reorder(self):
@@ -320,7 +323,7 @@ class FileSearchResults(QWidget):
         self.previous_button.setEnabled(False)
         self.next_button.setEnabled(False)
         self.navigation.show()
-        self.page_status.setText("새 기준으로 정렬 중…")
+        self.page_status.setText(tr("새 기준으로 정렬 중…"))
 
     def finish_page(self, result=None):
         self.loading = False
@@ -329,7 +332,7 @@ class FileSearchResults(QWidget):
         if result is None:
             self.render_page()
             self.navigation.show()
-            self.page_status.setText("다시 시도해 주세요")
+            self.page_status.setText(tr("다시 시도해 주세요"))
             return
         if reordering:
             self.pages = [result]
@@ -399,10 +402,10 @@ class Composer(QPlainTextEdit):
     send_requested = Signal()
 
     def __init__(self):
-        super().__init__(placeholderText="모루에게 할 말을 입력하세요")
+        super().__init__(placeholderText=tr("모루에게 할 말을 입력하세요"))
         self.composing = False
         self.setObjectName("chatInput")
-        self.setAccessibleName("대화 입력")
+        self.setAccessibleName(tr("대화 입력"))
         self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.setFixedHeight(70)
 
@@ -445,8 +448,8 @@ class ChatResizeGrip(QWidget):
         self.drag_start = None
         self.setFixedSize(20, 24)
         self.setCursor(Qt.SizeFDiagCursor)
-        self.setAccessibleName("대화창 크기 조절")
-        self.setToolTip("모서리를 끌어서 대화창 크기를 조절해요.")
+        self.setAccessibleName(tr("대화창 크기 조절"))
+        self.setToolTip(tr("모서리를 끌어서 대화창 크기를 조절해요."))
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -494,7 +497,7 @@ class Chat(QDialog):
             flags |= Qt.WindowStaysOnTopHint
         self.setWindowFlags(flags)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setWindowTitle("모루 · 대화하기")
+        self.setWindowTitle(tr("모루 · 대화하기"))
         self.setObjectName("moruChat")
         self.setMinimumSize(CHAT_MIN_SIZE)
         self.setMaximumSize(CHAT_MAX_SIZE)
@@ -506,18 +509,18 @@ class Chat(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(30, 14, 16, 14)
         header = QHBoxLayout()
-        header.addWidget(label("모루", "title"), 1)
-        self.appearance_button = button("창 설정", self.toggle_appearance, "chatAppearance")
+        header.addWidget(label(tr("모루"), "title"), 1)
+        self.appearance_button = button(tr("창 설정"), self.toggle_appearance, "chatAppearance")
         header.addWidget(self.appearance_button)
-        header.addWidget(button("설정", controller.settings))
+        header.addWidget(button(tr("설정"), controller.settings))
         close = button("×", self.close)
-        close.setAccessibleName("대화 닫기")
+        close.setAccessibleName(tr("대화 닫기"))
         header.addWidget(close)
         layout.addLayout(header)
         self.appearance = QWidget()
         form = QFormLayout(self.appearance)
         form.setContentsMargins(0, 0, 0, 0)
-        always_on_top = QCheckBox("다른 창 위에 표시", objectName="chatAlwaysOnTop")
+        always_on_top = QCheckBox(tr("다른 창 위에 표시"), objectName="chatAlwaysOnTop")
         always_on_top.setChecked(controller.cfg["chat_always_on_top"])
         always_on_top.toggled.connect(self.change_always_on_top)
         form.addRow(always_on_top)
@@ -525,11 +528,11 @@ class Chat(QDialog):
         self.opacity_slider = QSlider(Qt.Horizontal, objectName="chatOpacity")
         self.opacity_slider.setRange(CHAT_MIN_OPACITY, 100)
         self.opacity_slider.setValue(controller.cfg["chat_opacity"])
-        self.opacity_slider.setAccessibleName("대화창 불투명도")
+        self.opacity_slider.setAccessibleName(tr("대화창 불투명도"))
         self.opacity_value = label("", "sub")
         opacity_row.addWidget(self.opacity_slider, 1)
         opacity_row.addWidget(self.opacity_value)
-        form.addRow("불투명도", opacity_row)
+        form.addRow(tr("불투명도"), opacity_row)
         self.width_field = QSpinBox(minimum=CHAT_MIN_SIZE.width(), maximum=CHAT_MAX_SIZE.width(),
                                    value=controller.cfg["chat_width"], singleStep=20, objectName="chatWidth")
         self.height_field = QSpinBox(minimum=CHAT_MIN_SIZE.height(), maximum=CHAT_MAX_SIZE.height(),
@@ -537,11 +540,11 @@ class Chat(QDialog):
         self.width_field.setKeyboardTracking(False)
         self.height_field.setKeyboardTracking(False)
         dimensions = QHBoxLayout()
-        dimensions.addWidget(label("너비"))
+        dimensions.addWidget(label(tr("너비")))
         dimensions.addWidget(self.width_field, 1)
-        dimensions.addWidget(label("높이"))
+        dimensions.addWidget(label(tr("높이")))
         dimensions.addWidget(self.height_field, 1)
-        form.addRow("크기", dimensions)
+        form.addRow(tr("크기"), dimensions)
         self.width_field.valueChanged.connect(self.change_dimensions)
         self.height_field.valueChanged.connect(self.change_dimensions)
         self.opacity_slider.valueChanged.connect(self.change_opacity)
@@ -549,14 +552,14 @@ class Chat(QDialog):
         self.appearance.hide()
         layout.addWidget(self.appearance)
         self.setWindowOpacity(self.opacity_slider.value() / 100)
-        self.current = label("현재 자료 없음", "sub")
+        self.current = label(tr("현재 자료 없음"), "sub")
         self.current.setObjectName("currentDocument")
         layout.addWidget(self.current)
         self.focus_clock = label("", "sub")
         self.focus_clock.setObjectName("focusClock")
         self.focus_clock.hide()
         layout.addWidget(self.focus_clock)
-        self.status = label("검색 자료 준비 중", "status")
+        self.status = label(tr("검색 자료 준비 중"), "status")
         self.status.setObjectName("indexStatus")
         layout.addWidget(self.status)
         self.scroll = QScrollArea(widgetResizable=True)
@@ -575,18 +578,18 @@ class Chat(QDialog):
         layout.addWidget(self.scroll, 1)
         actions = QHBoxLayout()
         self.mode = QComboBox(objectName="chatMode")
-        self.mode.addItem("내 PC", "local")
-        self.mode.addItem("ChatGPT 대화", "chatgpt")
-        self.mode.setAccessibleName("대화 모드")
+        self.mode.addItem(tr("내 PC"), "local")
+        self.mode.addItem(tr("ChatGPT 대화"), "chatgpt")
+        self.mode.setAccessibleName(tr("대화 모드"))
         self.mode.currentIndexChanged.connect(controller.refresh_chatgpt_hint)
         actions.addWidget(self.mode)
         self.chatgpt_hint = label("", "sub")
         actions.addWidget(self.chatgpt_hint, 1)
         search_order = QComboBox(objectName="fileSearchOrder")
-        search_order.setAccessibleName("파일 검색 기준")
-        search_order.setToolTip("파일명으로 찾은 결과를 이름, 수정 날짜, 용량 기준으로 정렬해요.")
+        search_order.setAccessibleName(tr("파일 검색 기준"))
+        search_order.setToolTip(tr("파일명으로 찾은 결과를 이름, 수정 날짜, 용량 기준으로 정렬해요."))
         for key, title in FILE_SEARCH_ORDERS.items():
-            search_order.addItem(title, key)
+            search_order.addItem(tr(title), key)
         search_order.setCurrentIndex(search_order.findData(controller.cfg["file_search_order"]))
         search_order.currentIndexChanged.connect(lambda: controller.change_file_search_order(search_order.currentData()))
         self.mode.currentIndexChanged.connect(lambda: search_order.setVisible(self.mode.currentData() == "local"))
@@ -596,14 +599,14 @@ class Chat(QDialog):
         self.input.send_requested.connect(self.send)
         layout.addWidget(self.input)
         compose = QHBoxLayout()
-        compose.addWidget(label("Shift+Enter 줄바꿈", "sub"), 1)
-        compose.addWidget(button("보내기", self.send, "send"))
-        self.stop = button("취소", controller.cancel)
+        compose.addWidget(label(tr("Shift+Enter 줄바꿈"), "sub"), 1)
+        compose.addWidget(button(tr("보내기"), self.send, "send"))
+        self.stop = button(tr("취소"), controller.cancel)
         self.stop.setEnabled(False)
         compose.addWidget(self.stop)
         compose.addWidget(ChatResizeGrip(self), 0, Qt.AlignBottom)
         layout.addLayout(compose)
-        self.card("모루", "찾고 싶은 파일 이름을 입력해 달라냥")
+        self.welcome = self.card(tr("모루"), tr("찾고 싶은 파일 이름을 입력해 달라냥"))
 
     def hideEvent(self, event):
         if not self.changing_window_flags:
@@ -682,7 +685,7 @@ class Chat(QDialog):
         text = self.input.toPlainText()
         if text.strip():
             if self.controller.waiting_for_chatgpt(text, self.mode.currentData()):
-                self.status.setText("앞 질문의 답변이 아직 진행 중이에요. 이 질문은 입력란에 남겨뒀어요.")
+                self.status.setText(tr("앞 질문의 답변이 아직 진행 중이에요. 이 질문은 입력란에 남겨뒀어요."))
                 return
             self.input.clear()
             self.submitted.emit(text)
@@ -754,6 +757,7 @@ class Controller(QObject):
         self.config_file = self.home / "settings.json"
         self.home.mkdir(parents=True, exist_ok=True)
         self.cfg = self.load()
+        i18n.use(self.cfg["language"])
         self.subscription = Subscription(self.home / "chatgpt.dpapi")
         self.chatgpt_history = []
         self.chatgpt_pending = None
@@ -776,6 +780,7 @@ class Controller(QObject):
         self.jobs.result.connect(self.on_job)
         self.jobs.progress.connect(self.on_progress)
         self.pet = Pet(self.cfg["size"], self.cfg["top"])
+        self.pet.set_character(self.cfg["character"])
         self.tower = CatTower(self.pet.scale, self.cfg["top"])
         self.tower_trip = QVariantAnimation(self, duration=1840, startValue=0.0, endValue=1.0)
         self.tower_trip.valueChanged.connect(self.animate_tower_trip)
@@ -825,6 +830,14 @@ class Controller(QObject):
                                (self.hammock, "hammock_position")):
             furniture.drag_requested.connect(lambda position, cursor, item=furniture: self.move_furniture(item, position, cursor))
             furniture.drag_finished.connect(lambda item=furniture, name=key: self.remember_furniture_position(item, name))
+        self.dog_props = {}
+        for number in maltese.YARD:
+            prop = maltese.DogFurniture(number, self.pet.scale, self.cfg["top"])
+            prop.drag_requested.connect(lambda pos, cursor, item=prop: self.move_furniture(item, pos, cursor))
+            prop.drag_finished.connect(lambda item=prop: self.remember_furniture_position(item, item.key))
+            self.dog_props[number] = prop
+        self.pet.drag_started.connect(lambda: self.leave_dog_yard(dragging=True))
+        self.pet.leave_yard.connect(self.leave_dog_yard)
         self.pet.drag_started.connect(self.stop_wheel)
         self.pet.drag_started.connect(self.leave_hammock)
         self.pet.drag_started.connect(self.stop_toy_chase)
@@ -833,7 +846,7 @@ class Controller(QObject):
         self.refresh_chatgpt_hint()
         self.chat.submitted.connect(self.submit)
         self.pet.context.connect(self.open_menu)
-        self.pet.tapped.connect(lambda: self.music.tap())
+        self.pet.tapped.connect(self.pet_tapped)
         self.pet.moved.connect(self.remember_position)
         self.pet.dropped.connect(self.drop)
         self.pet.files_dropped.connect(self.play_dropped_files)
@@ -849,13 +862,13 @@ class Controller(QObject):
         self.music = Music(self)
         self.menu = self.build_menu()
         self.tray = QSystemTrayIcon(self.pet_icon(), self)
-        self.tray.setToolTip("모루 · 클릭하면 다시 표시")
+        self.tray.setToolTip(tr("모루 · 클릭하면 다시 표시"))
         self.tray_menu = QMenu(self.pet)
-        self.tray_menu.addAction("모루 다시 표시", self.show_pet)
-        self.tray_menu.addAction("대화하기", self.open_chat)
-        self.tray_menu.addAction("모루 숨기기", self.hide_pet)
+        self.tray_menu.addAction(tr("모루 다시 표시"), self.show_pet)
+        self.tray_menu.addAction(tr("대화하기"), self.open_chat)
+        self.tray_menu.addAction(tr("모루 숨기기"), self.hide_pet)
         self.tray_menu.addSeparator()
-        self.tray_menu.addAction("종료", self.app.quit)
+        self.tray_menu.addAction(tr("종료"), self.app.quit)
         self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self.tray_activated)
         self.tray.show()
@@ -899,7 +912,7 @@ class Controller(QObject):
         self.app.aboutToQuit.connect(self.jobs.close)
 
     def load(self):
-        defaults = dict(music={}, size=3, top=True, volume=50, examples=False, random_actions=True, download_alerts=True,
+        defaults = dict(language="ko", character="moru", music={}, size=3, top=True, volume=50, examples=False, random_actions=True, download_alerts=True,
                         chat_opacity=100, chat_width=CHAT_WIDTH, chat_height=CHAT_HEIGHT, chat_always_on_top=True,
                         file_search_order="name",
                         speak_rate=0, speak_style="natural", natural_voice_path="",
@@ -909,6 +922,7 @@ class Controller(QObject):
                         speak=False, date="", snacks=0, plays=0, mood=70, fullness=70, hat=False, reward_day="",
                         shortcuts={}, diary="", remember=False, position=[], tower_position=[], wheel_position=[],
                         toy_position=[], ball_position=[], tunnel_position=[], hammock_position=[])
+        defaults.update({f"{kind}_yard_{n}_position": [] for kind in maltese.YARD_KEYS.values() for n in maltese.YARD})
         try:
             data = json.loads(self.config_file.read_text(encoding="utf-8"))
             defaults.update({key: value for key, value in data.items()
@@ -920,6 +934,10 @@ class Controller(QObject):
                 defaults["speak_style"] = "natural"
         except (OSError, ValueError, AttributeError):
             pass
+        if defaults["language"] not in i18n.LANGUAGES:
+            defaults["language"] = "ko"
+        if defaults["character"] not in ("moru", *maltese.NAMES):
+            defaults["character"] = "moru"
         defaults["size"] = min(6, max(2, defaults["size"]))
         defaults["chat_opacity"] = min(100, max(CHAT_MIN_OPACITY, defaults["chat_opacity"]))
         defaults["chat_width"] = min(CHAT_MAX_SIZE.width(), max(CHAT_MIN_SIZE.width(), defaults["chat_width"]))
@@ -935,7 +953,7 @@ class Controller(QObject):
             temp.write_text(json.dumps(persisted, ensure_ascii=False, indent=2), encoding="utf-8")
             temp.replace(self.config_file)
         except OSError as exc:
-            self.chat.card("설정 저장 실패", str(exc))
+            self.chat.card(tr("설정 저장 실패"), str(exc))
 
     def remember_position(self, point):
         if not self.furniture_in_use():
@@ -975,58 +993,163 @@ class Controller(QObject):
     def build_menu(self):
         menu = QMenu(self.pet)
         menu.setObjectName("petMenu")
-        menu.addAction("대화하기", self.open_chat)
-        menu.addAction("화면 캡처", self.open_screen_capture)
-        menu.addAction("작업 관리자", self.open_task_manager)
-        menu.addAction("일정 관리", self.manage_reminders)
-        playground = QMenu("놀이터", menu)
+        menu.addAction(tr("대화하기"), self.open_chat)
+        menu.addAction(tr("화면 캡처"), self.open_screen_capture)
+        menu.addAction(tr("작업 관리자"), self.open_task_manager)
+        menu.addAction(tr("일정 관리"), self.manage_reminders)
+        playground = QMenu(tr("놀이터"), menu)
         menu.addMenu(playground)
-        self.tower_action = playground.addAction("캣타워")
+        self.tower_action = playground.addAction(tr("캣타워"))
         self.tower_action.setCheckable(True)
         self.tower_action.toggled.connect(self.toggle_tower)
-        self.hammock_action = playground.addAction("흔들 해먹")
+        self.hammock_action = playground.addAction(tr("흔들 해먹"))
         self.hammock_action.setCheckable(True)
         self.hammock_action.toggled.connect(self.toggle_hammock)
-        self.wheel_action = playground.addAction("캣휠")
+        self.wheel_action = playground.addAction(tr("캣휠"))
         self.wheel_action.setCheckable(True)
         self.wheel_action.toggled.connect(self.toggle_wheel)
-        self.toy_action = playground.addAction("깃털 장난감")
+        self.toy_action = playground.addAction(tr("깃털 장난감"))
         self.toy_action.setCheckable(True)
         self.toy_action.toggled.connect(self.toggle_toy)
-        self.ball_action = playground.addAction("공 장난감")
+        self.ball_action = playground.addAction(tr("공 장난감"))
         self.ball_action.setCheckable(True)
         self.ball_action.toggled.connect(self.toggle_ball)
-        self.tunnel_action = playground.addAction("터널 놀이")
+        self.tunnel_action = playground.addAction(tr("터널 놀이"))
         self.tunnel_action.setCheckable(True)
         self.tunnel_action.toggled.connect(self.toggle_tunnel)
+        self.cat_yard = playground.actions()
+        self.dog_yard = {}
+        for number in maltese.YARD:
+            choice = playground.addAction(maltese.CLIPS[number]["title"])
+            choice.setCheckable(True)
+            choice.toggled.connect(lambda checked, n=number: self.toggle_dog_prop(n, checked))
+            self.dog_yard[number] = choice
         self.music.menu(menu)
-        self.prank_action = menu.addAction("장난꾸러기 모드")
+        self.prank_action = menu.addAction(tr("장난꾸러기 모드"))
         self.prank_action.setCheckable(True)
         self.prank_action.toggled.connect(self.toggle_prank)
-        self.organize_action = menu.addAction("정리하기")
+        self.organize_action = menu.addAction(tr("정리하기"))
         self.organize_action.setCheckable(True)
         self.organize_action.toggled.connect(self.toggle_organize)
-        menu.addAction("설정", self.settings)
-        actions = QMenu("행동", menu)
+        menu.addAction(tr("설정"), self.settings)
+        actions = QMenu(tr("행동"), menu)
         menu.addMenu(actions)
-        actions.addAction("랜덤 이동", self.start_manual_walk)
-        actions.addAction("포탈 링", self.start_manual_portal)
+        actions.addAction(tr("랜덤 이동"), self.start_manual_walk)
+        actions.addAction(tr("포탈 링"), self.start_manual_portal)
         actions.addSeparator()
+        self.motion_items = []
+        self.motion_groups = []
         for start in range(0, len(ACTIONS), 5):
             stop = min(start + 5, len(ACTIONS))
             group = QMenu(f"{ACTIONS[start]} · {ACTIONS[stop - 1]}", actions)
             actions.addMenu(group)
+            self.motion_groups.append((group, start, stop))
             for index in range(start, stop):
                 action = index + 1
                 item = group.addAction(ACTIONS[index])
+                self.motion_items.append(item)
                 item.triggered.connect(lambda checked=False, action=action: self.perform((action,)))
-        self.focus_action = menu.addAction("집중 타이머", self.focus)
+        self.update_yard_menu()
+        self.focus_action = menu.addAction(tr("집중 타이머"), self.focus)
         if self.demo_icons:
-            menu.addAction("데모 아이콘으로 장난", self.demo)
+            menu.addAction(tr("데모 아이콘으로 장난"), self.demo)
         menu.addSeparator()
-        menu.addAction("모루 숨기기", self.hide_pet)
-        menu.addAction("종료", self.app.quit)
+        menu.addAction(tr("모루 숨기기"), self.hide_pet)
+        menu.addAction(tr("종료"), self.app.quit)
         return menu
+
+    def update_yard_menu(self):
+        character = self.pet.character
+        is_dog = character in maltese.NAMES
+        titles = [maltese.clips(character)[i]["title"] for i in range(1, 71)] if is_dog else ACTIONS
+        for item, title in zip(self.motion_items, titles):
+            item.setText(tr(title))
+        for group, start, stop in self.motion_groups:
+            group.setTitle(f"{tr(titles[start])} · {tr(titles[stop - 1])}")
+        for option in self.cat_yard:
+            option.setVisible(not is_dog)
+        for number, option in self.dog_yard.items():
+            option.setVisible(is_dog)
+            if is_dog:
+                self.dog_props[number].set_character(character)
+                option.setText(tr(self.dog_props[number].TITLE))
+
+    def toggle_dog_prop(self, number, shown):
+        prop = self.dog_props[number]
+        if shown:
+            self.show_furniture(prop, prop.key)
+        else:
+            if self.pet.yard == number:
+                self.leave_dog_yard()
+            prop.hide()
+
+    def enter_dog_yard(self, prop):
+        self.music.finish()
+        self.prepare_manual_movement()
+        self.jobs.cancel("delivery")
+        # Occupied sheets include the prop, including the parts in front of the pup.
+        prop.hide()
+        self.pet.landing_tick = None
+        self.pet.yard = prop.number
+        self.pet.waking = False
+        self.pet.frame = self.pet.subframe = 0
+        self.pet.setToolTip(tr("클릭하면 일어나요 · 드래그하면 내려와요") if prop.number in maltese.rests(self.pet.character)
+                            else tr("클릭하면 다시 놀아요 · 드래그하면 내려와요"))
+        self.align_pet_to_furniture(prop)
+        self.pet.update()
+        self.schedule_random()
+
+    def leave_dog_yard(self, *, dragging=False):
+        if not self.pet.yard:
+            return
+        prop = self.dog_props[self.pet.yard]
+        self.pet.yard = 0
+        self.pet.waking = False
+        self.pet.frame = self.pet.subframe = 0
+        self.pet.setToolTip(tr(maltese.NAMES[self.pet.character]) + " · " + tr("우클릭 메뉴"))
+        if self.dog_yard[prop.number].isChecked() and self.pet.isVisible():
+            prop.show()
+            if not dragging:
+                area = prop.screen().availableGeometry()
+                gap = 4 * self.pet.scale
+                target = prop.x() - self.pet.width() - gap
+                if target < area.left():
+                    target = prop.geometry().right() + gap
+                self.keep_pet_on_screen(QPoint(target, prop.y()), prop.screen())
+            self.pet.raise_()
+        self.pet.update()
+        self.schedule_random()
+
+    def pet_tapped(self):
+        if not self.pet.yard:
+            self.music.tap()
+        elif not self.pet.waking:
+            if self.pet.yard in maltese.rests(self.pet.character):
+                self.pet.waking = True
+                end = maltese.rests(self.pet.character)[self.pet.yard][1]
+                self.pet.frame = end * maltese.clips(self.pet.character)[self.pet.yard]["ms"] // 64
+            else:
+                self.pet.frame = 0
+            self.pet.subframe = 0
+            self.pet.update()
+
+    def change_character(self, character):
+        if character == self.pet.character:
+            return
+        self.music.finish()
+        self.music.cache.clear()
+        self.stop_tunnel_trip()
+        self.stop_portal()
+        self.tower_trip.stop()
+        for option in (*self.cat_yard, *self.dog_yard.values()):
+            option.setChecked(False)
+        self.pet.stop_roaming()
+        self.pet.clear_icon()
+        self.pet.set_character(character)
+        self.cfg["character"] = character
+        self.update_yard_menu()
+        self.tray.setIcon(self.pet_icon())
+        self.schedule_random()
 
     def open_menu(self, point):
         self.menu.popup(point)
@@ -1036,7 +1159,7 @@ class Controller(QObject):
             self.organize_action.setChecked(False)
             if self.focus_until:
                 self.prank_action.setChecked(False)
-                self.queue_notification("장난꾸러기 모드", "집중 타이머가 끝난 뒤 장난꾸러기 모드를 다시 켜 주세요.")
+                self.queue_notification(tr("장난꾸러기 모드"), tr("집중 타이머가 끝난 뒤 장난꾸러기 모드를 다시 켜 주세요."))
                 return
             self.prepare_manual_movement(for_layout=True)
             self.prank_display = self.capture_icon_display(self.prank_action)
@@ -1092,15 +1215,15 @@ class Controller(QObject):
         if count:
             self.pet.play((30,))
         if count:
-            message = f"바탕화면 아이콘 {count}개를 정리했어요."
+            message = tr("바탕화면 아이콘 {n}개를 정리했어요.").format(n=count)
         elif self.organize_had_icons:
-            message = "파일과 폴더 아이콘이 이미 정리돼 있어요."
+            message = tr("파일과 폴더 아이콘이 이미 정리돼 있어요.")
         else:
-            message = "연결된 화면에 정리할 파일이나 폴더 아이콘이 없어요."
+            message = tr("연결된 화면에 정리할 파일이나 폴더 아이콘이 없어요.")
         if count:
-            self.tray.showMessage("모루 · 정리하기", message)
+            self.tray.showMessage(tr("모루 · 정리하기"), message)
         else:
-            self.queue_notification("정리하기", message)
+            self.queue_notification(tr("정리하기"), message)
 
     def interrupt_icon_layout(self):
         self.organize_action.setChecked(False)
@@ -1111,7 +1234,7 @@ class Controller(QObject):
             device = desktop_monitor_device(int(self.pet.winId()))
         except DesktopLayoutError as error:
             action.setChecked(False)
-            self.queue_notification(action.text(), str(error))
+            self.queue_notification(action.text(), tr(str(error)))
             return None
         return IconDisplay(device, self.pet.windowHandle().screen().name())
 
@@ -1151,8 +1274,8 @@ class Controller(QObject):
             else:
                 self.organize_action.setChecked(False)
             if not isinstance(error, Cancelled):
-                message = str(error) if isinstance(error, DesktopLayoutError) else "Windows 바탕화면에 연결할 수 없어요."
-                self.queue_notification("바탕화면 배치", message)
+                message = tr(str(error)) if isinstance(error, DesktopLayoutError) else tr("Windows 바탕화면에 연결할 수 없어요.")
+                self.queue_notification(tr("바탕화면 배치"), message)
             return
         operation, display, (move, origin, has_icons) = value
         screen = next((screen for screen in self.app.screens() if screen.name() == display.qt_name), None)
@@ -1167,9 +1290,9 @@ class Controller(QObject):
         can_prank = self.prank_action.isChecked() and not self.focus_until and self.prank_display == display
         if operation == "prank" and can_prank and not move:
             self.prank_action.setChecked(False)
-            message = ("이 화면에 아이콘을 놓을 빈칸이 없어요." if has_icons else
-                       "이 화면에 옮길 파일이나 폴더가 없어요. 아이콘이 있는 화면으로 모루를 옮긴 뒤 다시 켜 주세요.")
-            self.queue_notification("장난꾸러기 모드", message)
+            message = (tr("이 화면에 아이콘을 놓을 빈칸이 없어요.") if has_icons else
+                       tr("이 화면에 옮길 파일이나 폴더가 없어요. 아이콘이 있는 화면으로 모루를 옮긴 뒤 다시 켜 주세요."))
+            self.queue_notification(tr("장난꾸러기 모드"), message)
             return
         if (move and screen and (operation == "organize" or can_prank)
                 and self.pet.isVisible() and self.pet.origin is None and not self.furniture_in_use()
@@ -1277,12 +1400,12 @@ class Controller(QObject):
         if error and not isinstance(error, Cancelled):
             action = self.prank_action if trip.prank else self.organize_action
             action.setChecked(False)
-            message = str(error) if isinstance(error, DesktopLayoutError) else "바탕화면 아이콘을 내려놓을 수 없어요."
+            message = tr(str(error)) if isinstance(error, DesktopLayoutError) else tr("바탕화면 아이콘을 내려놓을 수 없어요.")
             self.queue_notification(action.text(), message)
         elif not moved and not isinstance(error, Cancelled):
             action = self.prank_action if trip.prank else self.organize_action
             action.setChecked(False)
-            self.queue_notification(action.text(), "아이콘 위치를 바꾸지 못했어요. 바탕화면에서 아이콘을 직접 옮길 수 있는지 확인한 뒤 다시 켜 주세요.")
+            self.queue_notification(action.text(), tr("아이콘 위치를 바꾸지 못했어요. 바탕화면에서 아이콘을 직접 옮길 수 있는지 확인한 뒤 다시 켜 주세요."))
         elif trip.prank:
             if moved:
                 self.pet.play((11,))
@@ -1301,6 +1424,22 @@ class Controller(QObject):
             if x + furniture.width() > area.right():
                 x = self.pet.x() - gap - furniture.width()
             y = max(self.pet.geometry().bottom(), area.bottom() - 16) - furniture.height()
+            if isinstance(furniture, maltese.DogFurniture):
+                occupied = [p.geometry() for p in self.dog_props.values()
+                            if p is not furniture and self.dog_yard[p.number].isChecked()]
+                occupied.append(self.pet.geometry())
+                # Search the rows beside the pet, then the rows above and below.
+                step = furniture.width() + gap
+                for row in range(1 + area.height() // furniture.height()):
+                    for sign in (1, -1):
+                        cy = self.pet.y() + sign * row * (furniture.height() + gap)
+                        for col in range(1, 2 + area.width() // step):
+                            for side in (1, -1):
+                                rect = QRect(self.pet.x() + side * col * step, cy,
+                                             furniture.width(), furniture.height())
+                                if area.contains(rect) and not any(r.intersects(rect) for r in occupied):
+                                    furniture.move(rect.topLeft())
+                                    return
             for other in (self.tower, self.wheel, self.hammock):
                 if (other is not furniture and other.isVisible()
                         and other.geometry().intersects(QRect(x, y, furniture.width(), furniture.height()))):
@@ -1320,6 +1459,9 @@ class Controller(QObject):
             candidate = QPoint(*saved)
             if self.app.screenAt(candidate):
                 position = candidate
+        if isinstance(furniture, maltese.DogFurniture) and position is not None:
+            if self.pet.geometry().intersects(QRect(position, furniture.size())):
+                position = None
         self.position_furniture(furniture, position)
         furniture.show()
         self.pet.raise_()
@@ -1686,6 +1828,7 @@ class Controller(QObject):
             return True
         if move.phase == "catch":
             if elapsed < .28 and (lure - self.feather_attempt).manhattanLength() < 8 * scale:
+                self.pet.show_feather_pose("catch", elapsed / .28)
                 return True
             self.toy.set_caught(False)
             move.phase, move.started = "proud", now
@@ -1831,6 +1974,8 @@ class Controller(QObject):
             self.schedule_random()
 
     def furniture_in_use(self):
+        if self.pet.yard:
+            return self.dog_props[self.pet.yard]
         if self.pet.hammock_rest:
             return self.hammock
         if self.pet.wheel_running:
@@ -1840,6 +1985,10 @@ class Controller(QObject):
         return None
 
     def align_pet_to_furniture(self, furniture):
+        if isinstance(furniture, maltese.DogFurniture):
+            self.pet.move(furniture.pos())
+            self.pet.raise_()
+            return
         if furniture is self.hammock:
             self.follow_hammock(furniture.angle)
             self.pet.raise_()
@@ -1881,7 +2030,7 @@ class Controller(QObject):
         try:
             os.startfile(target)
         except OSError:
-            self.tray.showMessage("모루 · 화면 캡처", "캡처 도구를 열 수 없어요. Windows에서 Win+Shift+S를 눌러 보세요.")
+            self.tray.showMessage(tr("모루 · 화면 캡처"), tr("캡처 도구를 열 수 없어요. Windows에서 Win+Shift+S를 눌러 보세요."))
 
     def open_task_manager(self):
         self.record_pet_activity()
@@ -1889,7 +2038,7 @@ class Controller(QObject):
         try:
             os.startfile(str(windows / "System32" / "Taskmgr.exe"))
         except OSError:
-            self.tray.showMessage("모루 · 작업 관리자", "작업 관리자를 열 수 없어요. Ctrl+Shift+Esc를 눌러 보세요.")
+            self.tray.showMessage(tr("모루 · 작업 관리자"), tr("작업 관리자를 열 수 없어요. Ctrl+Shift+Esc를 눌러 보세요."))
 
     def open_chat(self):
         self.record_pet_activity()
@@ -1924,6 +2073,9 @@ class Controller(QObject):
             self.pet.show()
             if self.notification_notice is None:
                 self.show_notification_notice()
+            for number, option in self.dog_yard.items():
+                if option.isChecked():
+                    self.toggle_dog_prop(number, True)
             if self.tower_action.isChecked():
                 self.show_furniture(self.tower, "tower_position")
             if self.hammock_action.isChecked():
@@ -1966,12 +2118,15 @@ class Controller(QObject):
         self.ball.hide()
         self.stop_tunnel_trip()
         self.tunnel.hide()
+        self.leave_dog_yard()
+        for prop in self.dog_props.values():
+            prop.hide()
         self.pet.hide()
         if self.notification_current:
             self.notification_queue.appendleft(self.notification_current)
         self.close_notification_notice()
-        shortcut = "Ctrl+Alt+M 또는 " if self.has_hotkey else ""
-        self.tray.showMessage("모루를 숨겼어요", shortcut + "작업 표시줄의 ∧ 안에 있는 모루 아이콘으로 다시 표시할 수 있어요.")
+        shortcut = "Ctrl+Alt+M / " if self.has_hotkey else ""
+        self.tray.showMessage(tr("모루를 숨겼어요"), shortcut + tr("작업 표시줄의 ∧ 안에 있는 모루 아이콘으로 다시 표시할 수 있어요."))
 
     def tray_activated(self, reason):
         if reason == QSystemTrayIcon.Trigger:
@@ -1980,7 +2135,7 @@ class Controller(QObject):
             self.open_chat()
 
     def schedule_random(self):
-        if (self.cfg["random_actions"] and not self.music.active and not self.furniture_in_use() and not self.toy_follow.isActive()
+        if (self.cfg["random_actions"] and not self.pet.yard and not self.music.active and not self.furniture_in_use() and not self.toy_follow.isActive()
                 and not self.ball_timer.isActive() and self.tunnel_trip is None and self.portal_trip is None
                 and not self.manual_walk):
             self.random_timer.start(ROAM_IDLE_MS)
@@ -1994,7 +2149,7 @@ class Controller(QObject):
         self.schedule_random()
 
     def can_roam(self):
-        return (self.cfg["random_actions"] and not self.music.active and self.pet.isVisible() and not self.focus_until and not self.furniture_in_use()
+        return (self.cfg["random_actions"] and not self.pet.yard and not self.music.active and self.pet.isVisible() and not self.focus_until and not self.furniture_in_use()
                 and not self.toy_follow.isActive() and not self.ball_timer.isActive() and self.icon_trip is None
                 and self.tunnel_trip is None and self.portal_trip is None and not self.manual_walk
                 and not self.chat.isVisible() and not self.menu.isVisible() and not self.tray_menu.isVisible()
@@ -2031,6 +2186,8 @@ class Controller(QObject):
         self.random_action()
 
     def prepare_manual_movement(self, *, for_layout=False):
+        if self.pet.yard:
+            self.leave_dog_yard()
         seated = self.furniture_in_use() is not None
         self.stop_tunnel_trip()
         self.stop_toy_chase()
@@ -2069,7 +2226,7 @@ class Controller(QObject):
     def start_manual_portal(self):
         self.prepare_manual_movement()
         if not self.start_portal(resume_after=False):
-            self.tray.showMessage("모루 · 포탈 링", "포탈을 열 자리가 없어요. 모루를 조금 옮겨서 다시 눌러 주세요.")
+            self.tray.showMessage(tr("모루 · 포탈 링"), tr("포탈을 열 자리가 없어요. 모루를 조금 옮겨서 다시 눌러 주세요."))
 
     def start_portal(self, *, resume_after=True):
         screen = self.app.screenAt(self.pet.geometry().center()) or self.app.primaryScreen()
@@ -2165,16 +2322,16 @@ class Controller(QObject):
         return personal_folders()
 
     def search_status(self):
-        return f"{len(self.docs):,}개 파일 · 내 PC 파일명 검색"
+        return tr("{n}개 파일 · 내 PC 파일명 검색").format(n=f"{len(self.docs):,}")
 
     def reindex(self):
         if "index" in self.jobs.active:
-            self.chat.status.setText("색인 갱신이 진행 중입니다.")
+            self.chat.status.setText(tr("색인 갱신이 진행 중입니다."))
             return
         self.invalidate_choices()
         self.jobs.cancel("command")
         self.pet.set_stage("idle")
-        self.chat.status.setText("파일명 목록을 준비하고 있어요…")
+        self.chat.status.setText(tr("파일명 목록을 준비하고 있어요…"))
         roots = (*self.roots(), *self.default_search_roots())
         self.chat.stop.setEnabled(True)
         self.jobs.start("index", lambda cancel: scan((), {}, cancel, metadata_roots=roots))
@@ -2194,12 +2351,12 @@ class Controller(QObject):
         self.chatgpt_pending = None
         self.chat.stop.setEnabled(False)
         self.chat.status.setText(f"취소됨 · 활성 색인 {len(self.docs)}개")
-        self.chat.card("모루", "요청을 취소했다냥")
+        self.chat.card(tr("모루"), tr("요청을 취소했다냥"))
 
     def submit(self, text, mode=None):
         self.stop_portal()
         self.stop_tunnel_trip()
-        self.chat.card("나", text, user=True)
+        self.chat.card(tr("나"), text, user=True)
         now = datetime.now()
         query = reminder_query(text)
         if query is not None:
@@ -2212,7 +2369,7 @@ class Controller(QObject):
             else:
                 self.add_alarm(alarm.when, alarm.message, alarm.repeat)
                 message = f"{alarm_timestamp(alarm.when)}에 알려줄게냥.\n{alarm.message}"
-            self.chat.card("모루 알람", message)
+            self.chat.card(tr("모루 알람"), message)
             return
         mode = mode or self.chat.mode.currentData()
         if mode == "chatgpt":
@@ -2240,15 +2397,15 @@ class Controller(QObject):
             command.kind in ("find", "copy", "path", "folder") and command.query
         ):
             self.deferred = text
-            self.chat.card("모루", "파일명 목록이 준비되면 마지막 요청을 처리할게냥")
+            self.chat.card(tr("모루"), tr("파일명 목록이 준비되면 마지막 요청을 처리할게냥"))
             return
         self.run(command, text)
 
     def refresh_chatgpt_hint(self):
         remote = self.chat.mode.currentData() == "chatgpt"
         status = self.chatgpt_status()
-        self.chat.chatgpt_hint.setText(status if remote else "PC 안에서 처리")
-        self.chat.input.setPlaceholderText("ChatGPT에 보낼 질문" if remote else "파일명, 일정 또는 모루 행동 입력")
+        self.chat.chatgpt_hint.setText(status if remote else tr("PC 안에서 처리"))
+        self.chat.input.setPlaceholderText(tr("ChatGPT에 보낼 질문") if remote else tr("파일명, 일정 또는 모루 행동 입력"))
 
     def waiting_for_chatgpt(self, text, mode):
         if self.local_time_request(text):
@@ -2259,15 +2416,15 @@ class Controller(QObject):
 
     def chatgpt_status(self):
         if self.subscription.connected():
-            return self.chatgpt_health or "로그인됨 · 답변 미확인"
+            return self.chatgpt_health or tr("로그인됨 · 답변 미확인")
         if self.subscription.active:
-            return "구독 승인 또는 재로그인 필요"
-        return "ChatGPT 미연결"
+            return tr("구독 승인 또는 재로그인 필요")
+        return tr("ChatGPT 미연결")
 
     def submit_chatgpt(self, prompt):
         if not self.subscription.connected() or not prompt:
-            card = self.chat.card("ChatGPT", "계정 관리에서 로그인과 구독 사용 승인을 마쳐 달라냥")
-            card.addWidget(button("계정 관리", lambda: self.chatgpt_settings(self.chat)))
+            card = self.chat.card("ChatGPT", tr("계정 관리에서 로그인과 구독 사용 승인을 마쳐 달라냥"))
+            card.addWidget(button(tr("계정 관리"), lambda: self.chatgpt_settings(self.chat)))
             return
         account = self.subscription.active
         model = self.cfg["chatgpt_models"].get(account, "")
@@ -2275,7 +2432,7 @@ class Controller(QObject):
         history = [*self.chatgpt_history[-8:], turn]
         self.chatgpt_pending = turn
         self.chat.stop.setEnabled(True)
-        self.chat.status.setText("모루가 생각하고 있어요…")
+        self.chat.status.setText(tr("모루가 생각하고 있어요…"))
         self.jobs.start("chatgpt", lambda cancel: self.subscription.answer(account, model, history, cancel))
 
     def run(self, command, text="", selected=None, *, seen_paths=frozenset(), force_choice=False):
@@ -2288,7 +2445,7 @@ class Controller(QObject):
             stage = "attention"
         self.pet.set_stage(stage)
         self.chat.stop.setEnabled(True)
-        self.chat.status.setText("요청을 처리하고 있어요…")
+        self.chat.status.setText(tr("요청을 처리하고 있어요…"))
         drives = local_drives()
         indexed = (*self.roots(), *self.default_search_roots())
         state = dict(command=command, text=text, selected=selected, current=self.current, docs=self.docs,
@@ -2316,13 +2473,13 @@ class Controller(QObject):
             return
         if job and job[0] == serial and stage == "copy":
             self.pet.set_stage("copy")
-            self.chat.status.setText("바탕화면에 복사하고 있어요…")
+            self.chat.status.setText(tr("바탕화면에 복사하고 있어요…"))
         elif job and job[0] == serial and stage == "broader":
             self.pet.set_stage("search")
-            self.chat.status.setText("로컬 드라이브에서 비슷한 파일명을 찾고 있어요…")
+            self.chat.status.setText(tr("로컬 드라이브에서 비슷한 파일명을 찾고 있어요…"))
         elif job and job[0] == serial and stage == "semantic":
             self.pet.set_stage("search")
-            self.chat.status.setText("파일명의 뜻이 비슷한 후보를 확인하고 있어요…")
+            self.chat.status.setText(tr("파일명의 뜻이 비슷한 후보를 확인하고 있어요…"))
 
     def select(self, doc, command):
         if command is not self.pending:
@@ -2369,7 +2526,7 @@ class Controller(QObject):
                 self.cfg["speak_style"] = "natural"
                 self.save()
                 self.refresh_speech()
-                message = "자연스러운 한국어 음성 팩을 설치했어요."
+                message = tr("자연스러운 한국어 음성 팩을 설치했어요.")
             else:
                 message = f"음성 팩을 설치하지 못했어요. {error}"
             if self.natural_settings_refresh:
@@ -2381,11 +2538,11 @@ class Controller(QObject):
             self.chat.status.setText(self.search_status())
             turn, self.chatgpt_pending = self.chatgpt_pending, None
             if error is None and turn:
-                self.chatgpt_health = "ChatGPT 일부 응답 수신" if value.notice else "ChatGPT 응답 확인됨"
+                self.chatgpt_health = tr("ChatGPT 일부 응답 수신") if value.notice else tr("ChatGPT 응답 확인됨")
                 self.chatgpt_history = [*self.chatgpt_history[-8:], turn, {"role": "assistant", "content": value.text}]
                 self.show_result(Result("chatgpt", value.text, actions=(36,)), notice=value.notice)
             elif not isinstance(error, Cancelled):
-                self.chatgpt_health = "ChatGPT 응답 오류"
+                self.chatgpt_health = tr("ChatGPT 응답 오류")
                 self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else "대화 요청을 처리하지 못했어요.")
             self.refresh_chatgpt_hint()
             return
@@ -2393,7 +2550,7 @@ class Controller(QObject):
             if channel == "chatgpt-account":
                 self.chatgpt_health = ""
             elif channel == "chatgpt-probe":
-                self.chatgpt_health = "ChatGPT 응답 확인됨" if error is None and not value.notice else "ChatGPT 응답 오류"
+                self.chatgpt_health = tr("ChatGPT 응답 확인됨") if error is None and not value.notice else tr("ChatGPT 응답 오류")
             self.refresh_chatgpt_hint()
             if self.chatgpt_settings_refresh:
                 self.chatgpt_settings_refresh(channel, value, error)
@@ -2403,7 +2560,7 @@ class Controller(QObject):
         if error:
             if channel == "command" and self.file_results is not None and self.file_results.loading:
                 self.file_results.finish_page()
-                self.chat.status.setText("다음 목록을 불러오지 못했어요.")
+                self.chat.status.setText(tr("다음 목록을 불러오지 못했어요."))
                 return
             if not isinstance(error, Cancelled):
                 self.pet.set_stage("empty", 20)
@@ -2459,8 +2616,8 @@ class Controller(QObject):
 
     def set_current(self, doc):
         self.current = doc
-        tag = " · 예제" if doc and doc.path.is_relative_to(EXAMPLES) else ""
-        self.chat.current.setText(f"현재 자료 · {doc.path.name}{tag}" if doc else "현재 자료 없음")
+        tag = " · " + tr("예제") if doc and doc.path.is_relative_to(EXAMPLES) else ""
+        self.chat.current.setText(tr("현재 자료 · {name}").format(name=doc.path.name + tag) if doc else tr("현재 자료 없음"))
 
     def show_result(self, result: Result, *, notice=""):
         if result.doc:
@@ -2475,10 +2632,10 @@ class Controller(QObject):
             return
         if kind == "copied":
             QTimer.singleShot(500, lambda: self.drop_copy_prop(result.path) if self.pet.stage == "copied" else None)
-        message = result.message if kind == "chatgpt" else cat_speech(result.message)
-        card = self.chat.card({"choice": "파일명 검색 결과", "copied": "복사 완료", "selected": "선택한 파일",
-                              "evidence": "문서 근거 검색", "error": "파일 작업 실패", "path": "경로 안내"
-                              }.get(kind, "모루"), "" if result.candidates else message, show_top=bool(result.candidates))
+        message = result.message if kind == "chatgpt" else (cat_speech(result.message) if i18n.language == "ko" else tr(result.message))
+        card = self.chat.card({"choice": tr("파일명 검색 결과"), "copied": tr("복사 완료"), "selected": tr("선택한 파일"),
+                              "evidence": tr("문서 근거 검색"), "error": tr("파일 작업 실패"), "path": tr("경로 안내")
+                              }.get(kind, tr("모루")), "" if result.candidates else message, show_top=bool(result.candidates))
         if notice:
             card.addWidget(label(notice, "status", selectable=True))
         if result.candidates:
@@ -2494,17 +2651,17 @@ class Controller(QObject):
             card.addWidget(label(passage.text, selectable=True))
         if result.path:
             if kind in ("copied", "shortcut"):
-                card.addWidget(label(f"원본 · {result.doc.path}\n바탕화면 · {result.path}", selectable=True))
+                card.addWidget(label(f"{tr('원본')} · {result.doc.path}\n{tr('바탕화면')} · {result.path}", selectable=True))
             else:
                 card.addWidget(label(str(result.path), selectable=True))
             buttons = QHBoxLayout()
-            buttons.addWidget(button("파일 열기", lambda: self.open_file(result.path), "openFile"))
-            buttons.addWidget(button("폴더 열기", lambda: self.open_folder(result.path), "openFolder"))
-            buttons.addWidget(button("경로 복사", lambda: self.copy_path(result.path), "copyPath"))
+            buttons.addWidget(button(tr("파일 열기"), lambda: self.open_file(result.path), "openFile"))
+            buttons.addWidget(button(tr("폴더 열기"), lambda: self.open_folder(result.path), "openFolder"))
+            buttons.addWidget(button(tr("경로 복사"), lambda: self.copy_path(result.path), "copyPath"))
             card.addLayout(buttons)
             if result.doc and kind not in ("copied", "shortcut"):
-                copy = button("파일 복사", lambda: self.copy_selected(result.doc), "copyFile")
-                copy.setToolTip("바탕화면에 파일 사본 만들기")
+                copy = button(tr("파일 복사"), lambda: self.copy_selected(result.doc), "copyFile")
+                copy.setToolTip(tr("바탕화면에 파일 사본 만들기"))
                 card.addWidget(copy, 0, Qt.AlignLeft)
             if kind == "folder":
                 self.open_folder(result.path)
@@ -2573,15 +2730,15 @@ class Controller(QObject):
             self.download_check.start(900)
 
     def announce_download(self, path):
-        card = self.chat.card("다운로드 마중", path.name)
+        card = self.chat.card(tr("다운로드 마중"), path.name)
         card.addLayout(self.download_buttons(path))
         if self.focus_until:
             return
         if not self.pet.isVisible():
-            self.tray.showMessage("모루 · 다운로드 마중", path.name)
+            self.tray.showMessage(tr("모루 · 다운로드 마중"), path.name)
             return
         self.close_download_notice()
-        notice = NotificationBubble("다운로드 마중", FileNameLabel(path.name), top=self.cfg["top"],
+        notice = NotificationBubble(tr("다운로드 마중"), FileNameLabel(path.name), top=self.cfg["top"],
                                     download_actions=self.download_buttons(path, dismiss=True))
         notice.dismissed.connect(self.close_download_notice)
         self.download_notice = notice
@@ -2596,8 +2753,8 @@ class Controller(QObject):
                 self.close_download_notice()
 
         actions = QHBoxLayout()
-        actions.addWidget(button("파일 열기", lambda: open_with(self.open_file), "downloadOpenFile"))
-        actions.addWidget(button("폴더 열기", lambda: open_with(self.open_folder), "downloadOpenFolder"))
+        actions.addWidget(button(tr("파일 열기"), lambda: open_with(self.open_file), "downloadOpenFile"))
+        actions.addWidget(button(tr("폴더 열기"), lambda: open_with(self.open_folder), "downloadOpenFolder"))
         return actions
 
     def close_download_notice(self):
@@ -2643,8 +2800,8 @@ class Controller(QObject):
             self.save()
             self.app.beep()
         for message in due:
-            self.chat.card("모루 알람", message)
-            self.queue_notification("모루 알람", message, alarm=True)
+            self.chat.card(tr("모루 알람"), message)
+            self.queue_notification(tr("모루 알람"), message, alarm=True)
         if due:
             self.alarms_changed()
 
@@ -2681,9 +2838,9 @@ class Controller(QObject):
             return
         self.save()
         for target, title in sorted(due):
-            message = f"{countdown(target, today)}   {title}\n{target.year}년 {date_label(target)}"
-            self.chat.card("일정 리마인더", message)
-            self.queue_notification("일정 리마인더", message, alarm=True)
+            message = f"{countdown(target, today)}   {title}\n{i18n.calendar_date(target, year=True)}"
+            self.chat.card(tr("일정 리마인더"), message)
+            self.queue_notification(tr("일정 리마인더"), message, alarm=True)
 
     @staticmethod
     def local_time_request(text):
@@ -2692,7 +2849,7 @@ class Controller(QObject):
     def answer_reminder_query(self, query, today):
         rows = matching_reminders(read_reminders(self.cfg["reminders"]), query, today)
         if rows:
-            message = "\n".join(f"{countdown(target, today)}   {reminder.title} · {target.year}년 {date_label(target)}"
+            message = "\n".join(f"{countdown(target, today)}   {reminder.title} · {i18n.calendar_date(target, year=True)}"
                                 for _, reminder, target in rows[:4])
         elif query == "오늘":
             message = "오늘은 등록된 일정이 없다냥."
@@ -2700,8 +2857,8 @@ class Controller(QObject):
             message = f"‘{query}’ 일정을 못 찾았다냥. 일정 관리에서 이름을 확인해 줘냥."
         else:
             message = "다가오는 일정이 없다냥."
-        card = self.chat.card("일정 관리", message)
-        card.addWidget(button("일정 관리 열기", self.manage_reminders))
+        card = self.chat.card(tr("일정 관리"), message)
+        card.addWidget(button(tr("일정 관리 열기"), self.manage_reminders))
 
     def app_notifications_received(self, apps, notices):
         known = self.cfg["notification_names"]
@@ -2771,25 +2928,25 @@ class Controller(QObject):
 
     def notification_settings(self, parent):
         dialog = QDialog(parent)
-        dialog.setWindowTitle("알림 마중 · 모루 알람")
+        dialog.setWindowTitle(tr("알림 마중 · 모루 알람"))
         dialog.resize(440, 480)
         layout = QVBoxLayout(dialog)
-        enabled = QCheckBox("다른 앱 알림을 모루 옆에 표시")
+        enabled = QCheckBox(tr("다른 앱 알림을 모루 옆에 표시"))
         enabled.setChecked(self.cfg["notification_enabled"])
         layout.addWidget(enabled)
         status = label("", "sub")
         status.setWordWrap(True)
         layout.addWidget(status)
-        permission = button("Windows 알림 접근 허용", self.notification_bridge.request_access)
+        permission = button(tr("Windows 알림 접근 허용"), self.notification_bridge.request_access)
         layout.addWidget(permission)
         apps = QListWidget(objectName="notificationApps")
-        apps.setAccessibleName("알림을 받을 앱")
+        apps.setAccessibleName(tr("알림을 받을 앱"))
         layout.addWidget(apps)
-        hint = label("“모루야, 10분 뒤에 빨래 꺼내라고 알려줘” 또는 “평일 오후 6시 알람 맞춰줘”", "sub")
+        hint = label(tr("“모루야, 10분 뒤에 빨래 꺼내라고 알려줘” 또는 “평일 오후 6시 알람 맞춰줘”"), "sub")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         alarms = QListWidget(objectName="scheduledAlarms")
-        alarms.setAccessibleName("예약된 모루 알람")
+        alarms.setAccessibleName(tr("예약된 모루 알람"))
         layout.addWidget(alarms)
         actions = QHBoxLayout()
 
@@ -2799,17 +2956,17 @@ class Controller(QObject):
                 self.save()
                 refresh_alarms()
 
-        delete = button("선택한 알람 취소", remove_alarm)
+        delete = button(tr("선택한 알람 취소"), remove_alarm)
         actions.addWidget(delete)
         actions.addStretch()
-        actions.addWidget(button("닫기", dialog.accept))
+        actions.addWidget(button(tr("닫기"), dialog.accept))
         layout.addLayout(actions)
         alarms.currentItemChanged.connect(lambda item, _old: delete.setEnabled(item is not None))
 
         def refresh_alarms():
             alarms.clear()
             for when, key, message, repeat in self.scheduled_alarms():
-                series = {"daily": " · 매일", "weekdays": " · 평일"}.get(repeat, "")
+                series = {"daily": " · " + tr("매일"), "weekdays": " · " + tr("평일")}.get(repeat, "")
                 item = QListWidgetItem(f"{alarm_timestamp(when)}{series} · {message}", alarms)
                 item.setData(Qt.UserRole, key)
             delete.setEnabled(False)
@@ -2827,15 +2984,15 @@ class Controller(QObject):
             apps.setEnabled(enabled.isChecked())
             state = self.notification_bridge.status
             permission.setVisible(enabled.isChecked() and state in ("needed", "denied", "allowed"))
-            permission.setText("Windows 알림 권한 설정 열기" if state in ("denied", "allowed") else "Windows 알림 접근 허용")
+            permission.setText(tr("Windows 알림 권한 설정 열기") if state in ("denied", "allowed") else tr("Windows 알림 접근 허용"))
             status.setText({
-                "off": "알림을 켜면 이곳에서 받을 앱을 고를 수 있어요.",
-                "missing": "다른 앱 알림을 받으려면 모루 알림 마중 Windows 구성 요소를 설치해 주세요.",
-                "starting": "Windows 알림에 연결하는 중이에요.",
-                "needed": "Windows에서 모루의 알림 접근을 허용해 주세요.",
-                "denied": "Windows 권한 설정에서 모루 알림 마중을 허용해 주세요.",
-                "allowed": "받을 앱을 체크해 주세요. Windows에 알림을 보낸 앱이 여기에 나타나요.",
-                "error": "Windows 알림에 연결하지 못했어요. 알림 마중을 껐다 다시 켜 보세요.",
+                "off": tr("알림을 켜면 이곳에서 받을 앱을 고를 수 있어요."),
+                "missing": tr("다른 앱 알림을 받으려면 모루 알림 마중 Windows 구성 요소를 설치해 주세요."),
+                "starting": tr("Windows 알림에 연결하는 중이에요."),
+                "needed": tr("Windows에서 모루의 알림 접근을 허용해 주세요."),
+                "denied": tr("Windows 권한 설정에서 모루 알림 마중을 허용해 주세요."),
+                "allowed": tr("받을 앱을 체크해 주세요. Windows에 알림을 보낸 앱이 여기에 나타나요."),
+                "error": tr("Windows 알림에 연결하지 못했어요. 알림 마중을 껐다 다시 켜 보세요."),
             }.get(state, ""))
 
         def update_bridge():
@@ -2887,7 +3044,7 @@ class Controller(QObject):
 
     def copy_path(self, path):
         self.app.clipboard().setText(str(path))
-        self.chat.status.setText("경로를 클립보드에 복사했어요.")
+        self.chat.status.setText(tr("경로를 클립보드에 복사했어요."))
 
     def natural_model(self):
         location = self.cfg["natural_voice_path"] or os.getenv("MORU_NATURAL_VOICE_PATH")
@@ -2951,6 +3108,11 @@ class Controller(QObject):
 
     def drop(self, point):
         feet = self.pet.pos() + QPoint(self.pet.width() // 2, 40 * self.pet.scale)
+        if self.pet.character in maltese.NAMES:
+            targets = [p for p in self.dog_props.values() if p.isVisible() and p.accepts(point, feet)]
+            if targets:
+                self.enter_dog_yard(min(targets, key=lambda p: (p.geometry().center() - point).manhattanLength()))
+                return
         for furniture in (self.wheel, self.tower, self.hammock):
             if furniture.isVisible() and furniture.accepts(point, feet):
                 self.jobs.cancel("icon")
@@ -2963,7 +3125,7 @@ class Controller(QObject):
                 self.pet.hammock_rest = furniture is self.hammock
                 if self.pet.hammock_rest:
                     self.pet.landing_tick = None
-                self.wheel.set_running(self.pet.wheel_running)
+                self.wheel.set_running(self.pet.wheel_running, self.pet)
                 self.align_pet_to_furniture(furniture)
                 self.schedule_random()
                 return
@@ -2986,6 +3148,7 @@ class Controller(QObject):
                 self.leave_hammock()
                 self.record_pet_activity()
                 self.jobs.cancel("icon")
+                self.leave_dog_yard()
                 self.pet.attach_file(self.icon_provider.icon(QFileInfo(str(path))), path.name, point)
                 return
 
@@ -3029,9 +3192,17 @@ class Controller(QObject):
         self.stop_tunnel_trip()
         self.record_pet_activity()
         dialog = QDialog(self.chat)
-        dialog.setWindowTitle("모루 설정")
-        dialog.resize(456, 415)
-        layout = QVBoxLayout(dialog)
+        dialog.setWindowTitle(tr("모루 설정"))
+        available = self.pet.screen().availableGeometry()
+        dialog.resize(min(640, available.width() - 40), min(870, available.height() - 85))
+        outer = QVBoxLayout(dialog)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        scroll.setWidget(body)
+        outer.addWidget(scroll)
+        layout = QVBoxLayout(body)
         layout.setContentsMargins(18, 14, 18, 16)
         layout.setSpacing(13)
         checks = {}
@@ -3042,34 +3213,47 @@ class Controller(QObject):
             checks[key] = widget
             form.addRow(widget)
 
-        pet = QGroupBox("캐릭터")
+        pet = QGroupBox(tr("캐릭터"))
         pet_form = QFormLayout(pet)
-        add_check(pet_form, "top", "다른 창 위에 모루 표시")
-        add_check(pet_form, "random_actions", "30초 동안 쉬면 산책과 무작위 행동")
+        language = QComboBox(objectName="uiLanguage")
+        for key, name in i18n.LANGUAGES.items():
+            language.addItem(name, key)
+        language.setCurrentIndex(language.findData(self.cfg["language"]))
+        pet_form.addRow(tr("표시 언어"), language)
+        character = QComboBox(objectName="petCharacter")
+        character.setIconSize(QSize(44, 38))
+        character.addItem(QIcon(self.pet.motions["idle"][0]), tr("모루"), "moru")
+        for key, name in maltese.NAMES.items():
+            character.addItem(QIcon(maltese.sheet(0, key).copy(0, 0, 128, 112)), tr(name), key)
+        character.setCurrentIndex(character.findData(self.pet.character))
+        pet_form.addRow(tr("캐릭터 선택"), character)
+        add_check(pet_form, "top", tr("다른 창 위에 캐릭터 표시"))
+        add_check(pet_form, "random_actions", tr("30초 동안 쉬면 산책과 무작위 행동"))
         size = QComboBox(objectName="petSize")
-        for scale, title in ((2, "아주 작게"), (3, "작게"), (4, "보통"), (5, "크게"), (6, "아주 크게")):
+        for scale, title in ((2, tr("아주 작게")), (3, tr("작게")), (4, tr("보통")), (5, tr("크게")), (6, tr("아주 크게"))):
             size.addItem(title, scale)
         size.setCurrentIndex(size.findData(self.cfg["size"]))
-        pet_form.addRow("모루 크기", size)
-        pet_form.addRow(button("음악 감상 설정", lambda: self.music.edit(parent=dialog)))
+        pet_form.addRow(tr("캐릭터 크기"), size)
+        pet_form.addRow(button(tr("음악 감상 설정"), lambda: self.music.edit(parent=dialog)))
         layout.addWidget(pet)
 
-        conversation = QGroupBox("답변 읽기")
+        conversation = QGroupBox(tr("답변 읽기"))
         conversation_form = QFormLayout(conversation)
-        add_check(conversation_form, "speak", "모루 답변을 소리 내어 읽기")
+        conversation_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        add_check(conversation_form, "speak", tr("모루 답변을 소리 내어 읽기"))
         voice_style = QComboBox(objectName="voiceStyle")
         for key, (name, _) in SPEECH_STYLES.items():
-            voice_style.addItem(name, key)
+            voice_style.addItem(tr(name), key)
         voice_style.setCurrentIndex(max(0, voice_style.findData(self.cfg["speak_style"])))
-        conversation_form.addRow("목소리", voice_style)
+        conversation_form.addRow(tr("목소리"), voice_style)
         volume = QSpinBox(minimum=0, maximum=100, value=self.cfg["volume"], suffix="%")
         volume.setEnabled(checks["speak"].isChecked())
         checks["speak"].toggled.connect(volume.setEnabled)
         rate = QSpinBox(minimum=-50, maximum=50, value=self.cfg["speak_rate"], suffix="%")
         rate.setEnabled(checks["speak"].isChecked())
         checks["speak"].toggled.connect(rate.setEnabled)
-        conversation_form.addRow("읽기 볼륨", volume)
-        conversation_form.addRow("읽기 속도 조정", rate)
+        conversation_form.addRow(tr("읽기 볼륨"), volume)
+        conversation_form.addRow(tr("읽기 속도 조정"), rate)
 
         def preview_speech():
             if self.speech:
@@ -3085,22 +3269,22 @@ class Controller(QObject):
                 voice_status.setText(description)
                 speech.say(SPEECH_SAMPLE)
             else:
-                voice_status.setText("설치된 한국어 읽기 음성이 없어요.")
+                voice_status.setText(tr("설치된 한국어 읽기 음성이 없어요."))
 
         voice_status = label("", "sub")
         voice_status.setWordWrap(True)
 
         def download_natural():
             model = self.natural_model()
-            parent = QFileDialog.getExistingDirectory(dialog, "한국어 음성 팩 저장 위치 · 약 400 MB", str(model.parent))
+            parent = QFileDialog.getExistingDirectory(dialog, tr("한국어 음성 팩 저장 위치 · 약 400 MB"), str(model.parent))
             if not parent:
                 return
             model = Path(parent) / NATURAL_PACK_NAME
             self.jobs.start("natural-pack", lambda cancel, progress: install_natural_pack(model, cancel, progress),
                             with_progress=True)
-            update_voice_status("자연스러운 한국어 음성 팩을 준비하고 있어요.")
+            update_voice_status(tr("자연스러운 한국어 음성 팩을 준비하고 있어요."))
 
-        install_button = button("읽기 음성 팩 설치 · 약 400 MB", download_natural)
+        install_button = button(tr("읽기 음성 팩 설치 · 약 400 MB"), download_natural)
 
         def update_voice_status(message=""):
             ready = natural_pack_ready(self.natural_model())
@@ -3108,7 +3292,7 @@ class Controller(QObject):
             install_button.setVisible(missing)
             install_button.setEnabled("natural-pack" not in self.jobs.active)
             voice_status.setText(message or (
-                "설치 후 인터넷 없이 읽어 줘요. " + f'<a href="{NATURAL_MODEL_URL}">음성 팩 라이선스</a>'
+                tr("설치 후 인터넷 없이 읽어 줘요. ") + f'<a href="{NATURAL_MODEL_URL}">' + tr("음성 팩 라이선스") + '</a>'
                 if missing else ""
             ))
 
@@ -3116,13 +3300,14 @@ class Controller(QObject):
         voice_status.setOpenExternalLinks(True)
         voice_style.currentIndexChanged.connect(lambda: update_voice_status())
         self.natural_settings_refresh = update_voice_status
-        conversation_form.addRow(button("음성 미리 듣기", preview_speech, "previewSpeech"))
+        conversation_form.addRow(button(tr("음성 미리 듣기"), preview_speech, "previewSpeech"))
         conversation_form.addRow(install_button, voice_status)
         update_voice_status()
         layout.addWidget(conversation)
 
-        account = QGroupBox("AI 구독 계정")
+        account = QGroupBox(tr("AI 구독 계정"))
         account_form = QFormLayout(account)
+        account_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         account_status = label("", "sub")
 
         def accounts():
@@ -3132,18 +3317,18 @@ class Controller(QObject):
         def update_account():
             account_status.setText(self.chatgpt_status())
         update_account()
-        account_form.addRow(account_status, button("계정 관리", accounts, "chatgptSettings"))
-        account_form.addRow(label("계정 연결 없이 파일명으로 내 PC를 검색해요.", "sub"))
+        account_form.addRow(account_status, button(tr("계정 관리"), accounts, "chatgptSettings"))
+        account_form.addRow(label(tr("계정 연결 없이 파일명으로 내 PC를 검색해요."), "sub"))
         layout.addWidget(account)
 
-        more = QGroupBox("기타")
+        more = QGroupBox(tr("기타"))
         more_form = QFormLayout(more)
-        add_check(more_form, "examples", "파일 검색에 예제 파일 포함")
+        add_check(more_form, "examples", tr("파일 검색에 예제 파일 포함"))
         shortcuts = dict(self.cfg["shortcuts"])
 
         def edit_shortcuts():
             existing = "\n".join(f"{key} = {value}" for key, value in shortcuts.items())
-            entries, accepted = QInputDialog.getMultiLineText(dialog, "대화 단축어", "한 줄에 하나씩 입력해 주세요. 예를 들어 내 인사 = 손 흔들기", existing)
+            entries, accepted = QInputDialog.getMultiLineText(dialog, tr("대화 단축어"), tr("한 줄에 하나씩 입력해 주세요. 예를 들어 내 인사 = 손 흔들기"), existing)
             if accepted:
                 shortcuts.clear()
                 for entry in entries.splitlines():
@@ -3151,16 +3336,16 @@ class Controller(QObject):
                     if separator and key.strip() and value.strip():
                         shortcuts[key.strip()] = value.strip()
 
-        more_form.addRow(button("대화 단축어", edit_shortcuts))
-        add_check(more_form, "download_alerts", "다운로드 마중")
-        checks["download_alerts"].setToolTip("Windows 다운로드 폴더에 새 파일이 생기면 알려줘요.")
-        more_form.addRow(button("알림 마중 · 모루 알람", lambda: self.notification_settings(dialog)))
+        more_form.addRow(button(tr("대화 단축어"), edit_shortcuts))
+        add_check(more_form, "download_alerts", tr("다운로드 마중"))
+        checks["download_alerts"].setToolTip(tr("Windows 다운로드 폴더에 새 파일이 생기면 알려줘요."))
+        more_form.addRow(button(tr("알림 마중 · 모루 알람"), lambda: self.notification_settings(dialog)))
         layout.addWidget(more)
         controls = QHBoxLayout()
         controls.addStretch(1)
-        controls.addWidget(button("닫기", dialog.reject))
-        controls.addWidget(button("저장", dialog.accept, "send"))
-        layout.addLayout(controls)
+        controls.addWidget(button(tr("닫기"), dialog.reject))
+        controls.addWidget(button(tr("저장"), dialog.accept, "send"))
+        outer.addLayout(controls)
         accepted = dialog.exec() == QDialog.Accepted
         self.natural_settings_refresh = None
         preview = getattr(dialog, "speech_preview", None)
@@ -3171,6 +3356,12 @@ class Controller(QObject):
         reindex = self.cfg["examples"] != checks["examples"].isChecked()
         downloads_changed = self.cfg["download_alerts"] != checks["download_alerts"].isChecked()
         self.cfg.update({key: widget.isChecked() for key, widget in checks.items()})
+        old_language = self.cfg["language"]
+        self.cfg["language"] = language.currentData()
+        i18n.use(self.cfg["language"])
+        self.change_character(character.currentData())
+        if old_language != i18n.language:
+            i18n.refresh(self, old_language)
         self.cfg.update(size=size.currentData(), volume=volume.value(), speak_rate=rate.value(),
                         speak_style=voice_style.currentData(),
                         shortcuts=shortcuts)
@@ -3189,6 +3380,13 @@ class Controller(QObject):
             if shown:
                 self.position_furniture(furniture, position)
                 furniture.show()
+        for number, prop in self.dog_props.items():
+            position = prop.pos()
+            prop.configure(self.pet.scale, self.cfg["top"])
+            if self.dog_yard[number].isChecked():
+                self.position_furniture(prop, position)
+                if self.pet.yard != number:
+                    prop.show()
         tunnel_shown, tunnel_position = self.tunnel.isVisible(), self.tunnel.pos()
         self.tunnel.configure(self.pet.scale, self.cfg["top"])
         if tunnel_shown:
@@ -3210,34 +3408,34 @@ class Controller(QObject):
 
     def chatgpt_settings(self, parent):
         dialog = QDialog(parent)
-        dialog.setWindowTitle("AI 구독 계정")
+        dialog.setWindowTitle(tr("AI 구독 계정"))
         dialog.resize(475, 320)
         form = QFormLayout(dialog)
-        form.addRow(label("로그인과 구독 사용 승인을 마친 뒤 연결 테스트를 눌러 보세요. 대화창 상단에서 ChatGPT 대화를 선택하고 질문을 입력하세요."))
+        form.addRow(label(tr("로그인과 구독 사용 승인을 마친 뒤 연결 테스트를 눌러 보세요. 대화창 상단에서 ChatGPT 대화를 선택하고 질문을 입력하세요.")))
         status = label("", "status")
         accounts, models = QComboBox(), QComboBox()
-        form.addRow("계정", accounts)
-        form.addRow("모델", models)
+        form.addRow(tr("계정"), accounts)
+        form.addRow(tr("모델"), models)
         form.addRow(status)
-        usage = label('<a href="https://chatgpt.com/settings/usage">ChatGPT 구독 사용량 확인</a>')
+        usage = label('<a href="https://chatgpt.com/settings/usage">' + tr("ChatGPT 구독 사용량 확인") + '</a>')
         usage.setTextFormat(Qt.RichText)
         usage.setOpenExternalLinks(True)
         form.addRow(usage)
         for name, note, url in (
-            ("Gemini", "Google AI Ultra 연동은 Google의 참여 앱에서 지원해요.",
+            ("Gemini", tr("Google AI Ultra 연동은 Google의 참여 앱에서 지원해요."),
              "https://aistudio.google.com/docs/google-ai-plan-in-other-apps"),
-            ("Claude", "Claude 구독 로그인은 Anthropic 공식 앱에서 사용할 수 있어요.",
+            ("Claude", tr("Claude 구독 로그인은 Anthropic 공식 앱에서 사용할 수 있어요."),
              "https://claude.ai/"),
         ):
             details = QHBoxLayout()
             details.addWidget(label(note, "sub"), 1)
-            details.addWidget(button("공식 안내" if name == "Gemini" else "Claude 열기",
+            details.addWidget(button(tr("공식 안내") if name == "Gemini" else tr("Claude 열기"),
                                      lambda checked=False, url=url: QDesktopServices.openUrl(QUrl(url))))
             form.addRow(name, details)
 
         def load_accounts():
             accounts.clear()
-            accounts.addItem("새 ChatGPT 계정", "")
+            accounts.addItem(tr("새 ChatGPT 계정"), "")
             for key, name in self.subscription.accounts():
                 accounts.addItem(name, key)
             accounts.setCurrentIndex(max(0, accounts.findData(self.subscription.active)))
@@ -3251,13 +3449,13 @@ class Controller(QObject):
         def load_models():
             models.clear()
             if self.subscription.connected():
-                status.setText("구독에서 사용할 수 있는 모델을 불러오는 중이에요…")
+                status.setText(tr("구독에서 사용할 수 있는 모델을 불러오는 중이에요…"))
                 set_busy(True)
                 account = self.subscription.active
                 self.jobs.start("chatgpt-models", lambda cancel: self.subscription.models(account, cancel))
             else:
-                status.setText("로그인됨 · 구독 사용 승인 필요. 저장된 계정으로 다시 로그인해 승인해 주세요."
-                               if self.subscription.active else "이 PC에 저장된 ChatGPT 연결이 없어요.")
+                status.setText(tr("로그인됨 · 구독 사용 승인 필요. 저장된 계정으로 다시 로그인해 승인해 주세요.")
+                               if self.subscription.active else tr("이 PC에 저장된 ChatGPT 연결이 없어요."))
                 set_busy(False)
 
         def choose_model(index):
@@ -3270,7 +3468,7 @@ class Controller(QObject):
             self.jobs.cancel("chatgpt")
             self.chatgpt_pending = None
             self.chatgpt_history.clear()
-            status.setText("연결을 해제하고 있어요…" if signing_out else "열린 브라우저에서 로그인과 구독 사용 승인을 마쳐 주세요.")
+            status.setText(tr("연결을 해제하고 있어요…") if signing_out else tr("열린 브라우저에서 로그인과 구독 사용 승인을 마쳐 주세요."))
             set_busy(True)
             if signing_out:
                 self.jobs.start("chatgpt-account", self.subscription.disconnect)
@@ -3286,7 +3484,7 @@ class Controller(QObject):
             model = models.currentData()
             if not account or not model:
                 return
-            status.setText("선택한 모델에 확인 문장을 보내는 중이에요…")
+            status.setText(tr("선택한 모델에 확인 문장을 보내는 중이에요…"))
             set_busy(True)
             turns = [{"role": "user", "content": "한국어로 ‘연결 확인’이라고 답해 줘."}]
             self.jobs.start("chatgpt-probe", lambda cancel: self.subscription.answer(account, model, turns, cancel))
@@ -3294,16 +3492,16 @@ class Controller(QObject):
         def finished(channel, value, error):
             set_busy(False)
             if error:
-                status.setText(str(error) if isinstance(error, ChatGPTError) else "ChatGPT 연결 요청을 완료하지 못했어요.")
+                status.setText(str(error) if isinstance(error, ChatGPTError) else tr("ChatGPT 연결 요청을 완료하지 못했어요."))
             elif channel == "chatgpt-probe":
-                status.setText(value.notice or "선택한 ChatGPT 모델의 실제 답변을 확인했어요.")
+                status.setText(value.notice or tr("선택한 ChatGPT 모델의 실제 답변을 확인했어요."))
                 if not value.notice:
                     self.chat.mode.setCurrentIndex(self.chat.mode.findData("chatgpt"))
             elif channel == "chatgpt-account":
                 load_accounts()
                 load_models()
                 if value is False:
-                    status.setText("이 PC에서 연결을 해제했어요. ChatGPT 설정에서 연결 해제를 확인해 주세요.")
+                    status.setText(tr("이 PC에서 연결을 해제했어요. ChatGPT 설정에서 연결 해제를 확인해 주세요."))
             else:
                 saved = self.cfg["chatgpt_models"].get(self.subscription.active)
                 models.blockSignals(True)
@@ -3313,19 +3511,19 @@ class Controller(QObject):
                 models.blockSignals(False)
                 choose_model(models.currentIndex())
                 set_busy(False)
-                status.setText("로그인과 모델 목록을 확인했어요. 연결 테스트로 실제 답변을 확인할 수 있어요.")
+                status.setText(tr("로그인과 모델 목록을 확인했어요. 연결 테스트로 실제 답변을 확인할 수 있어요."))
 
-        sign_in = button("ChatGPT로 계속하기", begin, "chatgptConnect")
-        sign_out = button("연결 해제", lambda: begin(True))
-        probe = button("연결 테스트", test_connection, "chatgptProbe")
+        sign_in = button(tr("ChatGPT로 계속하기"), begin, "chatgptConnect")
+        sign_out = button(tr("연결 해제"), lambda: begin(True))
+        probe = button(tr("연결 테스트"), test_connection, "chatgptProbe")
         form.addRow(probe)
         form.addRow(sign_in, sign_out)
         models.currentIndexChanged.connect(choose_model)
         self.chatgpt_settings_refresh = finished
         load_accounts()
         if "chatgpt-account" in self.jobs.active or "chatgpt-probe" in self.jobs.active:
-            status.setText("선택한 모델의 답변을 확인하고 있어요…" if "chatgpt-probe" in self.jobs.active
-                           else "브라우저에서 ChatGPT 계정 연결을 마쳐 주세요.")
+            status.setText(tr("선택한 모델의 답변을 확인하고 있어요…") if "chatgpt-probe" in self.jobs.active
+                           else tr("브라우저에서 ChatGPT 계정 연결을 마쳐 주세요."))
             set_busy(True)
         else:
             load_models()
@@ -3335,15 +3533,15 @@ class Controller(QObject):
 
     def focus(self):
         dialog = QDialog(self.chat)
-        dialog.setWindowTitle("집중 타이머")
+        dialog.setWindowTitle(tr("집중 타이머"))
         form = QFormLayout(dialog)
         if self.focus_until:
             remaining = label(self.chat.focus_clock.text(), "status")
             form.addRow(remaining)
             refresh = QTimer(dialog, interval=250, timeout=lambda: remaining.setText(
-                self.chat.focus_clock.text() or "집중 시간이 끝났어요."))
+                self.chat.focus_clock.text() or tr("집중 시간이 끝났어요.")))
             refresh.start()
-            form.addRow(button("타이머 중지", dialog.accept), button("닫기", dialog.reject))
+            form.addRow(button(tr("타이머 중지"), dialog.accept), button(tr("닫기"), dialog.reject))
             if dialog.exec() == QDialog.Accepted and self.focus_until:
                 self.finish_focus(completed=False)
             return
@@ -3352,15 +3550,15 @@ class Controller(QObject):
         minutes, seconds = divmod(remainder, 60)
         inputs = []
         duration = QHBoxLayout()
-        for name, maximum, value in (("시", 99, hours), ("분", 59, minutes), ("초", 59, seconds)):
+        for name, maximum, value in ((tr("시"), 99, hours), (tr("분"), 59, minutes), (tr("초"), 59, seconds)):
             field = QSpinBox(minimum=0, maximum=maximum, value=value, suffix=f" {name}")
             field.setAccessibleName(name)
             field.setObjectName(f"focus{len(inputs)}")
             duration.addWidget(field)
             inputs.append(field)
         form.addRow(duration)
-        start = button("집중 시작", dialog.accept, "focusStart")
-        form.addRow(start, button("닫기", dialog.reject))
+        start = button(tr("집중 시작"), dialog.accept, "focusStart")
+        form.addRow(start, button(tr("닫기"), dialog.reject))
 
         def validate():
             start.setEnabled(any(field.value() for field in inputs))
@@ -3380,7 +3578,7 @@ class Controller(QObject):
         self.pet.set_stage("idle")
         self.pet.play((39,))
         self.open_chat()
-        self.chat.card("집중 시작", "타이머가 끝날 때까지 조용히 곁에 있겠다냥")
+        self.chat.card(tr("집중 시작"), tr("타이머가 끝날 때까지 조용히 곁에 있겠다냥"))
         self.focus_timer.start()
         self.focus_tick()
 
@@ -3389,14 +3587,14 @@ class Controller(QObject):
         self.focus_until = None
         self.chat.focus_clock.hide()
         self.chat.focus_clock.clear()
-        self.focus_action.setText("집중 타이머")
+        self.focus_action.setText(tr("집중 타이머"))
         self.record_pet_activity()
         self.pet.set_stage("idle")
         self.pet.play((40,) if completed else ())
-        self.chat.card("집중 완료" if completed else "집중 종료",
-                       "정해 둔 시간이 끝났다냥" if completed else "타이머를 멈췄다냥")
+        self.chat.card(tr("집중 완료") if completed else tr("집중 종료"),
+                       tr("정해 둔 시간이 끝났다냥") if completed else tr("타이머를 멈췄다냥"))
         if completed and not self.chat.isVisible() and self.tray.supportsMessages():
-            self.tray.showMessage("모루", "집중 시간이 끝났다냥")
+            self.tray.showMessage(tr("모루"), tr("집중 시간이 끝났다냥"))
 
     def focus_tick(self):
         if self.focus_until is None:
@@ -3407,7 +3605,7 @@ class Controller(QObject):
             return
         hours, remainder = divmod(int(remaining + 0.999), 3600)
         minutes, seconds = divmod(remainder, 60)
-        clock = f"집중 중 · {hours:02}:{minutes:02}:{seconds:02}"
+        clock = f"{tr('집중 중')} · {hours:02}:{minutes:02}:{seconds:02}"
         self.chat.focus_clock.setText(clock)
         self.chat.focus_clock.show()
         self.focus_action.setText(clock)

@@ -79,6 +79,11 @@ def parse(text, shortcuts=None):
     text = text.strip(" \t?!。？！").rstrip(".").rstrip()
     if shortcuts and text in shortcuts and shortcuts[text] != text:
         return parse(shortcuts[text])
+    from .i18n import local_command
+    localized = local_command(text, ACTIONS)
+    if localized:
+        kind, query, actions = localized
+        return Command(kind, query, actions=actions)
     filename = text.strip('"“”')
     if query_has_filename(filename):
         return Command("find", filename)

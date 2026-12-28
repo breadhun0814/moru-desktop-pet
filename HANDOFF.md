@@ -1,5 +1,13 @@
 # 모루 개발 인수인계서
 
+## v0.1.17 · 다섯 캐릭터와 다국어 UI
+
+- 공개 배포 기준은 v0.1.17 태그다. Python 3.12에서 Setup-Moru.ps1로 준비하고 Start-Moru.cmd로 실행한다.
+- 캐릭터 키는 moru, maltese, penguin, seal, fennec이다. moru/maltese.py가 네 친구의 시트, 소품과 재생 시간을 읽고 moru/pet.py가 공통 동작을 처리한다. 캐릭터별 assets 폴더의 index.json, 동작 00~83, walk.png, yard, music을 함께 유지한다.
+- moru/i18n.py와 moru/assets/languages.tsv가 화면 문구를 담당한다. UTF-8 한 줄에 한국어, 영어, 일본어, 중국어 간체를 세로줄 문자로 구분한다. settings.json의 language 값은 ko, en, ja, zh다. 설정 키와 파일명, 사용자 내용은 번역하지 않는다.
+- 배포 전 네 언어에서 설정 저장과 취소, 각 캐릭터의 놀이터 드래그, 음악 설정과 일정 편집기를 확인한다. 로컬 명령 전체의 다국어 이해와 다국어 음성 합성은 제공하지 않는다.
+- README.md와 README.en.md, README.ja.md, README.zh-CN.md 및 art-source/friends.gif를 포터블 폴더에도 복사한다. 배포 모델은 Git에 넣지 않는다.
+
 ## v0.1.16 · 텍스트 입력과 답변 읽기
 
 - 마이크 입력과 음성 인식 모델, 관련 단축키와 설정을 제거했다. 기존 설정의 관련 키는 무시하며 다음 저장 때 제외한다. 사용자가 예전에 내려받은 인식 팩은 삭제하지 않는다.

@@ -71,7 +71,8 @@ def countdown(day: date, today: date) -> str:
 
 
 def date_label(day: date) -> str:
-    return f"{day.month}월 {day.day}일 ({'월화수목금토일'[day.weekday()]})"
+    from .i18n import calendar_date
+    return calendar_date(day)
 
 
 def ordered_reminders(reminders: dict[str, Reminder], today: date):
