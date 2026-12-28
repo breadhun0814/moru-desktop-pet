@@ -1,8 +1,15 @@
 # 모루 개발 인수인계서
 
+## v0.1.19 · 다국어 화면과 일본어 글꼴
+
+- 일본어에서 장음 기호 ー(U+30FC)가 또렷하게 보이도록 i18n.ui_family와 Controller.apply_ui_font가 시작 및 언어 변경 시 Meiryo 등 설치된 일본어 글꼴을 선택한다. 글꼴 확인 시 Windows 기본 Qt 플랫폼을 사용한다.
+- 대화, 알람, 음악, 계정 연결, 문서 근거 등에서 번역 누락을 보완했다. 10분 알람 예시는 각 언어 README를 참고한다. 사용자 데이터는 번역 대상에서 제외한다.
+- 네 언어 README의 메뉴, 대화, 일정 예시 12개는 art-source/screens에 있다. 포터블 ZIP에도 이 폴더를 포함한다. 화면을 갱신할 때는 가상 파일과 일정만 사용한다.
+- 테스트 65개 통과. Windows에서 언어 전환과 일본어 재시작을 확인했다. 실제 구독 계정과 외부 서비스는 이번 확인 범위에서 제외했다.
+
 ## v0.1.17 · 다섯 캐릭터와 다국어 UI
 
-- 공개 배포 기준은 v0.1.17 태그다. Python 3.12에서 Setup-Moru.ps1로 준비하고 Start-Moru.cmd로 실행한다.
+- Python 3.12에서 Setup-Moru.ps1로 준비하고 Start-Moru.cmd로 실행한다.
 - 캐릭터 키는 moru, maltese, penguin, seal, fennec이다. moru/maltese.py가 네 친구의 시트, 소품과 재생 시간을 읽고 moru/pet.py가 공통 동작을 처리한다. 캐릭터별 assets 폴더의 index.json, 동작 00~83, walk.png, yard, music을 함께 유지한다.
 - moru/i18n.py와 moru/assets/languages.tsv가 화면 문구를 담당한다. UTF-8 한 줄에 한국어, 영어, 일본어, 중국어 간체를 세로줄 문자로 구분한다. settings.json의 language 값은 ko, en, ja, zh다. 설정 키와 파일명, 사용자 내용은 번역하지 않는다.
 - 배포 전 네 언어에서 설정 저장과 취소, 각 캐릭터의 놀이터 드래그, 음악 설정과 일정 편집기를 확인한다. 로컬 명령 전체의 다국어 이해와 다국어 음성 합성은 제공하지 않는다.

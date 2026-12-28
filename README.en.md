@@ -2,11 +2,23 @@
 
 # Moru · A Windows desktop companion
 
-**Windows 10 / 11 · x64 · v0.1.17**　[EXE](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/Moru-Windows-x64.exe) · [Portable ZIP](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/Moru-Windows-x64-Portable.zip) · [SHA-256](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/SHA256SUMS.txt)
+**Windows 10 / 11 · x64 · v0.1.19**　[EXE](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/Moru-Windows-x64.exe) · [Portable ZIP](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/Moru-Windows-x64-Portable.zip) · [SHA-256](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/SHA256SUMS.txt)
 
 Moru gives you a little company during long sessions at the computer. Your pixel pet can also find files, keep track of dates and take care of small desktop tasks.
 
 ![Moru, Dubu, Seolgi, Podongi, Bori](art-source/friends.gif)
+
+## Moru in action
+
+Right-click Moru, open **Chat** and enter “Trip”. Choose a result to see its path and file actions. To set an alarm, try “Alarm in 10 minutes”.
+
+| Right-click menu | Filename search |
+|:---:|:---:|
+| <img src="art-source/screens/en-menu.png" width="180" alt="Right-click menu"> | <img src="art-source/screens/en-chat.png" width="370" alt="Filename search"> |
+
+### Calendar and countdowns
+
+![Calendar and countdowns](art-source/screens/en-calendar.png)
 
 ## Start here
 

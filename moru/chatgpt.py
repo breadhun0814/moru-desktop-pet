@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .library import check
+from .i18n import tr
 
 AUTH = "https://auth.openai.com"
 API = "https://api.openai.com/v1"
@@ -37,7 +38,7 @@ class ChatGPTError(Exception):
         self.status = status
         self.code = code
         self.request_id = request_id
-        super().__init__(message)
+        super().__init__(tr(message))
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,7 @@ def response_error(value, status=0, request_id=""):
         503: "지금 ChatGPT 구독 서비스에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.",
     }
     message = codes.get(code) or messages.get(status) or "ChatGPT 요청을 완료하지 못했어요."
+    message = tr(message)
     safe = lambda item: item if re.fullmatch(r"[\w-]{1,120}", item, flags=re.ASCII) else ""
     details = [item for item in (f"HTTP {status}" if status else "", safe(code), safe(request_id)) if item]
     return ChatGPTError(f"{message} ({' · '.join(details)})" if details else message,
@@ -159,7 +161,7 @@ def authorize(host_id, saved, cancel):
                 self.send_error(404)
                 return
             callback.update({key: values[0] for key, values in params.items()})
-            message = "브라우저 응답을 받았어요. 모루의 계정 관리에서 구독 승인 결과를 확인해 주세요.".encode("utf-8")
+            message = tr("브라우저 응답을 받았어요. 모루의 계정 관리에서 구독 승인 결과를 확인해 주세요.").encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -249,7 +251,7 @@ class Subscription:
         return self.data["active"]
 
     def accounts(self):
-        return [(key, f'{account["email"] or "ChatGPT 계정"} · {key[-6:]}')
+        return [(key, f'{account["email"] or tr("ChatGPT 계정")} · {key[-6:]}')
                 for key, account in self.data["accounts"].items()]
 
     def connected(self):
@@ -417,6 +419,6 @@ def completion(response, cancel):
         pass
     text = text or "".join(parts)
     if text.strip():
-        return ChatGPTAnswer(text, f"{error} 받은 부분은 위에 남겨뒀어요.")
+        return ChatGPTAnswer(text, tr("{error} 받은 부분은 위에 남겨뒀어요.").format(error=error))
     raise error
 

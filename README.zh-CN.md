@@ -2,11 +2,23 @@
 
 # 莫鲁 · Windows 桌面宠物
 
-**Windows 10 / 11 · x64 · v0.1.17**　[EXE](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/Moru-Windows-x64.exe) · [Portable ZIP](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/Moru-Windows-x64-Portable.zip) · [SHA-256](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/SHA256SUMS.txt)
+**Windows 10 / 11 · x64 · v0.1.19**　[EXE](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/Moru-Windows-x64.exe) · [Portable ZIP](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/Moru-Windows-x64-Portable.zip) · [SHA-256](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/SHA256SUMS.txt)
 
 长时间使用电脑时，让像素小伙伴陪你歇一会儿。莫鲁也能帮你查找文件、记住纪念日、整理桌面图标。
 
 ![Moru, Dubu, Seolgi, Podongi, Bori](art-source/friends.gif)
+
+## 莫鲁界面示例
+
+右键点击莫鲁，打开 **聊天** 并输入“旅行”。选择文件后即可查看路径和操作按钮。输入“10分钟后提醒我”即可设置闹钟。
+
+| 右键菜单 | 文件名搜索 |
+|:---:|:---:|
+| <img src="art-source/screens/zh-menu.png" width="180" alt="右键菜单"> | <img src="art-source/screens/zh-chat.png" width="370" alt="文件名搜索"> |
+
+### 日程管理与倒计时
+
+![日程管理与倒计时](art-source/screens/zh-calendar.png)
 
 ## 开始使用
 

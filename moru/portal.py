@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .i18n import tr
 from dataclasses import dataclass
 from math import cos, hypot, sin, tau
 
@@ -65,7 +66,7 @@ class PortalRing(QWidget):
         super().__init__(None, flags | (Qt.WindowStaysOnTopHint if top else Qt.WindowType(0)))
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setWindowTitle("모루 포탈 출구" if is_exit else "모루 포탈 입구")
+        self.setWindowTitle(tr("모루 포탈 출구") if is_exit else tr("모루 포탈 입구"))
         self.setGeometry(gate_bounds(gate, scale))
         self.scale = scale
         self.is_exit = is_exit

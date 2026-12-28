@@ -2,11 +2,23 @@
 
 # 모루 · Windows 데스크톱 펫
 
-**Windows 10 / 11 · x64 · v0.1.17**　[EXE](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/Moru-Windows-x64.exe) · [Portable ZIP](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/Moru-Windows-x64-Portable.zip) · [SHA-256](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/SHA256SUMS.txt)
+**Windows 10 / 11 · x64 · v0.1.19**　[EXE](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/Moru-Windows-x64.exe) · [Portable ZIP](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/Moru-Windows-x64-Portable.zip) · [SHA-256](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/SHA256SUMS.txt)
 
 오래 개발하거나 컴퓨터로 작업할 때 잠깐씩 웃고 쉴 수 있도록 만든 도트 친구예요. 파일을 찾고, 일정을 챙기고, 흩어진 바탕화면 아이콘을 정리하는 일도 도와줘요.
 
 ![다섯 친구의 점프, 책 읽기, 턱 내려오기, 착지](art-source/friends.gif)
+
+## 화면으로 보는 모루
+
+모루를 우클릭하고 **대화하기**에서 ‘여행’을 입력하면 파일명에 해당 단어가 들어간 자료를 볼 수 있어요. **선택**을 누르면 경로와 파일 작업 버튼이 나타나요. 알람은 ‘10분 뒤에 알람’처럼 입력해 보세요.
+
+| 우클릭 메뉴 | 파일명 검색 |
+|:---:|:---:|
+| <img src="art-source/screens/ko-menu.png" width="180" alt="우클릭 메뉴"> | <img src="art-source/screens/ko-chat.png" width="370" alt="파일명 검색"> |
+
+### 일정 관리와 D-Day
+
+![일정 관리와 D-Day](art-source/screens/ko-calendar.png)
 
 ## 처음 시작하기
 

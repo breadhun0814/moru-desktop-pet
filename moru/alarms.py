@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from . import i18n
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -40,6 +41,10 @@ def _number(value):
 
 def parse_alarm(text: str, now: datetime) -> AlarmRequest | None:
     text = re.sub(r"^모루(?:야)?[\s,，]+", "", text.strip(" .,!?。"))
+    relative = re.fullmatch(
+        r"(?:alarm in (\d{1,7}) minutes?|(\d{1,7})分後にアラーム|(\d{1,7})分钟后提醒我)", text, re.I)
+    if relative:
+        text = next(v for v in relative.groups() if v) + "분 뒤에 알람"
     request = _REQUEST.search(text)
     if not request:
         return None
@@ -82,6 +87,8 @@ def parse_alarm(text: str, now: datetime) -> AlarmRequest | None:
 
 
 def alarm_timestamp(when: datetime) -> str:
+    if i18n.language != "ko":
+        return i18n.calendar_date(when, weekday=False) + " " + when.strftime("%H:%M:%S" if when.second else "%H:%M")
     period = "오전" if when.hour < 12 else "오후"
     seconds = f" {when.second}초" if when.second else ""
     return f"{when.month}월 {when.day}일 {period} {when.hour % 12 or 12}시 {when.minute:02d}분{seconds}"

@@ -68,7 +68,7 @@ class IconGhost(QWidget):
         painter.setPen(QColor("#313749"))
         painter.setBrush(QColor("#e8e8f4"))
         painter.drawRoundedRect(1, 36, 71, 21, 6, 6)
-        painter.setFont(QFont("맑은 고딕", 8))
+        painter.setFont(QFont(QApplication.font().family(), 8))
         painter.drawText(QRect(4, 36, 65, 21), Qt.AlignCenter,
                          painter.fontMetrics().elidedText(self.name, Qt.ElideRight, 65))
 
@@ -606,7 +606,7 @@ class Pet(QWidget):
             box = QRect(self.scale * 25, self.scale, self.scale * 16, self.scale * 9)
             painter.drawRoundedRect(box, 7, 7)
             painter.setPen(QColor("#5c4a81"))
-            painter.setFont(QFont("맑은 고딕", max(7, self.scale * 3), QFont.Bold))
+            painter.setFont(QFont(QApplication.font().family(), max(7, self.scale * 3), QFont.Bold))
             painter.drawText(box, Qt.AlignCenter, prop)
 
     def feather_contact(self):

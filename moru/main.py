@@ -20,7 +20,7 @@ from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QFileInfo, QFileSystemWatcher, QLocale, QPoint, QRect, QSignalBlocker, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal, QObject
-from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPalette, QTextOption, QWindow
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPalette, QTextOption, QWindow
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QInputDialog,
     QLabel, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QTextEdit,
@@ -156,7 +156,7 @@ QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { width: 20px; backgr
 QAbstractSpinBox::up-button { border-top-right-radius: 6px; }
 QAbstractSpinBox::down-button { border-bottom-right-radius: 6px; }
 QComboBox QAbstractItemView { background: white; color: #2f293e; selection-background-color: #664da0; selection-color: white; }
-QWidget { font-family: 'Malgun Gothic'; font-size: 10pt; color: #2f293e; }
+QWidget { font-family: '@UI_FONT@'; font-size: 10pt; color: #2f293e; }
 QLabel#title { font-size: 21pt; font-weight: 800; }
 QLabel#sub, QLabel#status { color: #614f84; }
 QLabel#status { background: #eee8fa; padding: 8px 10px; border-radius: 8px; }
@@ -694,7 +694,9 @@ class Chat(QDialog):
         frame = QFrame(objectName="userCard" if user else "card")
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(12, 8, 12, 9)
-        layout.addWidget(label(title, "label"))
+        heading = label(title, "label")
+        heading.setProperty("cardHeading", True)
+        layout.addWidget(heading)
         if text:
             layout.addWidget(MessageText(text) if "\n" in text or len(text) > 160 else label(text, selectable=True))
         self.card_scroll_target = (frame, show_top)
@@ -751,13 +753,13 @@ class Controller(QObject):
         for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
             palette.setColor(QPalette.Disabled, role, QColor("#706781"))
         self.app.setPalette(palette)
-        self.app.setStyleSheet(STYLE.replace("@ASSET_UI@", (PROJECT / "moru/assets/ui").as_posix()))
         self.app.setQuitOnLastWindowClosed(False)
         self.home = config_dir or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Moru"
         self.config_file = self.home / "settings.json"
         self.home.mkdir(parents=True, exist_ok=True)
         self.cfg = self.load()
         i18n.use(self.cfg["language"])
+        self.apply_ui_font()
         self.subscription = Subscription(self.home / "chatgpt.dpapi")
         self.chatgpt_history = []
         self.chatgpt_pending = None
@@ -2350,7 +2352,7 @@ class Controller(QObject):
         self.pet.set_stage("idle")
         self.chatgpt_pending = None
         self.chat.stop.setEnabled(False)
-        self.chat.status.setText(f"취소됨 · 활성 색인 {len(self.docs)}개")
+        self.chat.status.setText(tr("취소됨 · 활성 색인 {n}개").format(n=len(self.docs)))
         self.chat.card(tr("모루"), tr("요청을 취소했다냥"))
 
     def submit(self, text, mode=None):
@@ -2365,10 +2367,10 @@ class Controller(QObject):
         alarm = parse_alarm(text, now)
         if alarm is not None:
             if alarm.when is None:
-                message = "시간을 다시 입력해 줘냥. “10분 뒤에 확인하라고 알려줘”나 “평일 오후 6시 알람”이라고 해 보라냥."
+                message = tr("시간을 다시 입력해 줘냥. “10분 뒤에 확인하라고 알려줘”나 “평일 오후 6시 알람”이라고 해 보라냥.")
             else:
                 self.add_alarm(alarm.when, alarm.message, alarm.repeat)
-                message = f"{alarm_timestamp(alarm.when)}에 알려줄게냥.\n{alarm.message}"
+                message = tr("{time}에 알려줄게냥.").format(time=alarm_timestamp(alarm.when)) + "\n" + i18n.alarm_text(alarm.message)
             self.chat.card(tr("모루 알람"), message)
             return
         mode = mode or self.chat.mode.currentData()
@@ -2416,7 +2418,7 @@ class Controller(QObject):
 
     def chatgpt_status(self):
         if self.subscription.connected():
-            return self.chatgpt_health or tr("로그인됨 · 답변 미확인")
+            return tr(self.chatgpt_health) or tr("로그인됨 · 답변 미확인")
         if self.subscription.active:
             return tr("구독 승인 또는 재로그인 필요")
         return tr("ChatGPT 미연결")
@@ -2469,7 +2471,7 @@ class Controller(QObject):
         job = self.jobs.active.get(channel)
         if job and job[0] == serial and channel == "natural-pack":
             if self.natural_settings_refresh:
-                self.natural_settings_refresh(f"자연스러운 한국어 음성 팩을 받는 중 · {stage}%")
+                self.natural_settings_refresh(tr("자연스러운 한국어 음성 팩을 받는 중 · {stage}%").format(stage=stage))
             return
         if job and job[0] == serial and stage == "copy":
             self.pet.set_stage("copy")
@@ -2516,9 +2518,9 @@ class Controller(QObject):
         if channel == "speech-play":
             if error and not isinstance(error, Cancelled):
                 if self.natural_settings_refresh:
-                    self.natural_settings_refresh(f"목소리를 재생할 수 없어요. {error}")
+                    self.natural_settings_refresh(tr("목소리를 재생할 수 없어요. {error}").format(error=tr(str(error))))
                 else:
-                    self.chat.card("목소리 오류", str(error))
+                    self.chat.card(tr("목소리 오류"), tr(str(error)))
             return
         if channel == "natural-pack":
             if error is None:
@@ -2528,34 +2530,34 @@ class Controller(QObject):
                 self.refresh_speech()
                 message = tr("자연스러운 한국어 음성 팩을 설치했어요.")
             else:
-                message = f"음성 팩을 설치하지 못했어요. {error}"
+                message = tr("음성 팩을 설치하지 못했어요. {error}").format(error=tr(str(error)))
             if self.natural_settings_refresh:
                 self.natural_settings_refresh(message)
             elif not isinstance(error, Cancelled):
-                self.tray.showMessage("모루 · 한국어 음성 팩", message)
+                self.tray.showMessage(tr("모루 · 한국어 음성 팩"), message)
             return
         if channel == "chatgpt":
             self.chat.status.setText(self.search_status())
             turn, self.chatgpt_pending = self.chatgpt_pending, None
             if error is None and turn:
-                self.chatgpt_health = tr("ChatGPT 일부 응답 수신") if value.notice else tr("ChatGPT 응답 확인됨")
+                self.chatgpt_health = "ChatGPT 일부 응답 수신" if value.notice else "ChatGPT 응답 확인됨"
                 self.chatgpt_history = [*self.chatgpt_history[-8:], turn, {"role": "assistant", "content": value.text}]
                 self.show_result(Result("chatgpt", value.text, actions=(36,)), notice=value.notice)
             elif not isinstance(error, Cancelled):
-                self.chatgpt_health = tr("ChatGPT 응답 오류")
-                self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else "대화 요청을 처리하지 못했어요.")
+                self.chatgpt_health = "ChatGPT 응답 오류"
+                self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else tr("대화 요청을 처리하지 못했어요."))
             self.refresh_chatgpt_hint()
             return
         if channel in ("chatgpt-account", "chatgpt-models", "chatgpt-probe"):
             if channel == "chatgpt-account":
                 self.chatgpt_health = ""
             elif channel == "chatgpt-probe":
-                self.chatgpt_health = tr("ChatGPT 응답 확인됨") if error is None and not value.notice else tr("ChatGPT 응답 오류")
+                self.chatgpt_health = "ChatGPT 응답 확인됨" if error is None and not value.notice else "ChatGPT 응답 오류"
             self.refresh_chatgpt_hint()
             if self.chatgpt_settings_refresh:
                 self.chatgpt_settings_refresh(channel, value, error)
             elif error and not isinstance(error, Cancelled):
-                self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else "계정 연결 요청을 처리하지 못했어요.")
+                self.chat.card("ChatGPT", str(error) if isinstance(error, ChatGPTError) else tr("계정 연결 요청을 처리하지 못했어요."))
             return
         if error:
             if channel == "command" and self.file_results is not None and self.file_results.loading:
@@ -2564,8 +2566,8 @@ class Controller(QObject):
                 return
             if not isinstance(error, Cancelled):
                 self.pet.set_stage("empty", 20)
-                self.chat.card("처리 실패", str(error))
-                self.chat.status.setText(f"처리 실패 · 활성 색인 {len(self.docs)}개")
+                self.chat.card(tr("처리 실패"), tr(str(error)))
+                self.chat.status.setText(tr("처리 실패 · 활성 색인 {n}개").format(n=len(self.docs)))
             return
         if channel == "index":
             self.docs = value
@@ -2647,7 +2649,7 @@ class Controller(QObject):
             card.addWidget(self.file_results)
             self.chat.stop.setEnabled(True)
         for passage in result.passages:
-            card.addWidget(label(f"{result.doc.path.name} · {passage.position}", "label"))
+            card.addWidget(label(f"{result.doc.path.name} · {i18n.position(passage.position)}", "label"))
             card.addWidget(label(passage.text, selectable=True))
         if result.path:
             if kind in ("copied", "shortcut"):
@@ -2690,7 +2692,7 @@ class Controller(QObject):
 
     def open_file(self, path):
         if not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            self.chat.card("파일 열기 실패", str(path))
+            self.chat.card(tr("파일 열기 실패"), str(path))
 
     def configure_downloads(self):
         self.download_check.stop()
@@ -2778,7 +2780,7 @@ class Controller(QObject):
                 message = alarm["text"]
                 repeat = alarm.get("repeat", "")
                 if isinstance(message, str) and repeat in ("", "daily", "weekdays"):
-                    entries.append((when, key, message, repeat))
+                    entries.append((when, key, i18n.alarm_text(message), repeat))
             except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
                 continue
         return sorted(entries)
@@ -2852,11 +2854,11 @@ class Controller(QObject):
             message = "\n".join(f"{countdown(target, today)}   {reminder.title} · {i18n.calendar_date(target, year=True)}"
                                 for _, reminder, target in rows[:4])
         elif query == "오늘":
-            message = "오늘은 등록된 일정이 없다냥."
+            message = tr("오늘은 등록된 일정이 없다냥.")
         elif query:
-            message = f"‘{query}’ 일정을 못 찾았다냥. 일정 관리에서 이름을 확인해 줘냥."
+            message = tr("‘{query}’ 일정을 못 찾았다냥. 일정 관리에서 이름을 확인해 줘냥.").format(query=query)
         else:
-            message = "다가오는 일정이 없다냥."
+            message = tr("다가오는 일정이 없다냥.")
         card = self.chat.card(tr("일정 관리"), message)
         card.addWidget(button(tr("일정 관리 열기"), self.manage_reminders))
 
@@ -3040,7 +3042,7 @@ class Controller(QObject):
             else:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
         except OSError as exc:
-            self.chat.card("폴더 열기 실패", str(exc))
+            self.chat.card(tr("폴더 열기 실패"), str(exc))
 
     def copy_path(self, path):
         self.app.clipboard().setText(str(path))
@@ -3153,7 +3155,7 @@ class Controller(QObject):
                 return
 
     def demo(self):
-        self.pet.attach_icon(self.icon_provider.icon(QFileIconProvider.File), "데모 문서", self.pet.geometry())
+        self.pet.attach_icon(self.icon_provider.icon(QFileIconProvider.File), tr("데모 문서"), self.pet.geometry())
 
     def perform(self, actions):
         self.stop_toy_chase()
@@ -3179,7 +3181,7 @@ class Controller(QObject):
             self.cfg["hat"] = True
             self.cfg["reward_day"] = self.cfg["date"]
             actions += (40,)
-            self.chat.card("일일 미션 완료", "모자 보상을 받았어요.")
+            self.chat.card(tr("일일 미션 완료"), tr("모자 보상을 받았어요."))
         self.pet.play(actions, reward_hat=rewarded)
         self.save()
 
@@ -3187,6 +3189,12 @@ class Controller(QObject):
         today = date.today().isoformat()
         if self.cfg["date"] != today:
             self.cfg.update(date=today, snacks=0, plays=0)
+
+    def apply_ui_font(self):
+        family = i18n.ui_family(QFontDatabase.families())
+        self.app.setFont(QFont(family, 10))
+        style = STYLE.replace("@ASSET_UI@", (PROJECT / "moru/assets/ui").as_posix())
+        self.app.setStyleSheet(style.replace("@UI_FONT@", family))
 
     def settings(self):
         self.stop_tunnel_trip()
@@ -3265,7 +3273,7 @@ class Controller(QObject):
                     old.stop()
                     old.deleteLater()
                 dialog.speech_preview = speech
-                description = speech.name if isinstance(speech, NaturalSpeech) else f"Windows 한국어 음성 · {speech.voice().name()}"
+                description = tr(speech.name) if isinstance(speech, NaturalSpeech) else tr("Windows 한국어 음성") + " · " + speech.voice().name()
                 voice_status.setText(description)
                 speech.say(SPEECH_SAMPLE)
             else:
@@ -3361,6 +3369,7 @@ class Controller(QObject):
         i18n.use(self.cfg["language"])
         self.change_character(character.currentData())
         if old_language != i18n.language:
+            self.apply_ui_font()
             i18n.refresh(self, old_language)
         self.cfg.update(size=size.currentData(), volume=volume.value(), speak_rate=rate.value(),
                         speak_style=voice_style.currentData(),
@@ -3486,7 +3495,7 @@ class Controller(QObject):
                 return
             status.setText(tr("선택한 모델에 확인 문장을 보내는 중이에요…"))
             set_busy(True)
-            turns = [{"role": "user", "content": "한국어로 ‘연결 확인’이라고 답해 줘."}]
+            turns = [{"role": "user", "content": tr("한국어로 ‘연결 확인’이라고 답해 줘.")}]
             self.jobs.start("chatgpt-probe", lambda cancel: self.subscription.answer(account, model, turns, cancel))
 
         def finished(channel, value, error):
@@ -3613,7 +3622,6 @@ class Controller(QObject):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Moru")
-    app.setFont(QFont("맑은 고딕", 10))
     controller = Controller(app, demo_icons="--demo-icons" in sys.argv)
     if "--music-preview" in sys.argv:
         QTimer.singleShot(0, lambda: controller.music.edit(True))

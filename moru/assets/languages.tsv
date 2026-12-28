@@ -1,4 +1,4 @@
-모루|Moru|モル|莫鲁
+﻿모루|Moru|モル|莫鲁
 두부|Dubu|トゥブ|豆腐
 설기|Seolgi|ソルギ|雪糕
 포동이|Podongi|ポドンイ|胖墩
@@ -6,7 +6,7 @@
 대화하기|Chat|おしゃべり|聊天
 화면 캡처|Screen capture|画面キャプチャ|屏幕截图
 작업 관리자|Task Manager|タスク マネージャー|任务管理器
-일정 관리|Calendar|予定管理|日程管理
+일정 관리|Schedule|予定管理|日程管理
 놀이터|Playground|遊び場|游乐场
 캣타워|Cat tree|キャットタワー|猫爬架
 흔들 해먹|Swinging hammock|ゆらゆらハンモック|摇摆吊床
@@ -99,7 +99,7 @@ ChatGPT 대화|ChatGPT|ChatGPT|ChatGPT
 파일 검색 기준|Sort results by|検索結果の並び順|搜索结果排序
 이름 기준|Name|名前順|名称
 수정 날짜 기준|Date modified|更新日時順|修改日期
-용량 기준|Size|サイズ順|大小
+용량 기준|File size|サイズ順|文件大小
 파일명으로 찾은 결과를 이름, 수정 날짜, 용량 기준으로 정렬해요.|Sort by name, date modified or size.|名前、更新日時、サイズで並べ替えます。|按名称、修改日期或大小排序。
 Shift+Enter 줄바꿈|Shift+Enter for a new line|Shift+Enterで改行|Shift+Enter 换行
 보내기|Send|送信|发送
@@ -136,7 +136,7 @@ Windows 알림 접근 허용|Allow Windows notification access|Windows通知へ�
 예약된 모루 알람|Scheduled alarms|設定済みのアラーム|已设置的闹钟
 선택한 알람 취소|Cancel selected alarm|選択したアラームを解除|取消所选闹钟
 Windows 알림 권한 설정 열기|Open Windows notification permissions|Windowsの通知権限を開く|打开 Windows 通知权限设置
-모루 다운로드 마중|Moru downloads|ダウンロード通知|莫鲁下载提醒
+모루 다운로드 마중|Moru downloads|モルのダウンロード通知|莫鲁下载提醒
 모루 알림|Moru notification|モルの通知|莫鲁通知
 다운로드 알림 닫기|Dismiss download alert|ダウンロード通知を閉じる|关闭下载提醒
 알림 닫기|Dismiss|通知を閉じる|关闭通知
@@ -450,7 +450,7 @@ Windows 알림에 연결하지 못했어요. 알림 마중을 껐다 다시 켜 
 {n}일 선택|Selected dates: {n}|{n}日選択中|已选 {n} 天
 {n}일 저장|Save {n} dates|{n}日分を保存|保存 {n} 天
 기간 시작|Start|開始|开始
-기간 종료|End|終了|结束
+기간 종료|End|終了日|结束
 시작일|Start date|開始日|开始日期
 일정 있는 날|Events|予定あり|有日程
 {date}에 등록된 일정이 없어요.|No events on {date}.|{date}の予定はありません。|{date}没有日程。
@@ -458,7 +458,7 @@ Windows 알림에 연결하지 못했어요. 알림 마중을 껐다 다시 켜 
 {n}일 전과 당일|{n} days before and on the day|{n}日前と当日|提前 {n} 天及当天
 집중 중|Focusing|集中中|专注中
 리듬 동작|Rhythm moves|リズム動作|节奏动作
-알림 마중|Notifications|通知|通知
+알림 마중|Notifications|アプリ通知|通知
 원본|Original|元ファイル|原文件
 바탕화면|Desktop|デスクトップ|桌面
 감지|Detected|検出|检测
@@ -468,7 +468,7 @@ Windows 알림에 연결하지 못했어요. 알림 마중을 껐다 다시 켜 
 같은 월·일을 합쳐 {n}일 저장|Save {n} unique dates|重複を除いて{n}日保存|合并重复日期后保存 {n} 天
 다른 앱 알림을 받으려면 모루 알림 마중 Windows 구성 요소를 설치해 주세요.|Install the Moru Windows notification component to receive app alerts.|アプリ通知にはモルのWindows通知コンポーネントが必要です。|请安装莫鲁 Windows 通知组件来接收其他应用的通知。
 받을 앱을 체크해 주세요. Windows에 알림을 보낸 앱이 여기에 나타나요.|Select apps here after they send a Windows notification.|Windowsに通知を送ったアプリから選んでください。|请勾选应用。向 Windows 发送过通知的应用会显示在此处。
-“모루야, 10분 뒤에 빨래 꺼내라고 알려줘” 또는 “평일 오후 6시 알람 맞춰줘”|Type an alarm in Korean, e.g. “10분 뒤에 알람” (in 10 minutes).|アラームは韓国語で入力。例「10분 뒤에 알람」（10分後）|请用韩语输入闹钟指令，例如“10분 뒤에 알람”（10 分钟后）。
+“모루야, 10분 뒤에 빨래 꺼내라고 알려줘” 또는 “평일 오후 6시 알람 맞춰줘”|Try “Alarm in 10 minutes” in the chat.|チャットで「10分後にアラーム」と入力できます。|在聊天中输入“10分钟后提醒我”即可。
 로그인과 구독 사용 승인을 마친 뒤 연결 테스트를 눌러 보세요. 대화창 상단에서 ChatGPT 대화를 선택하고 질문을 입력하세요.|Sign in, authorize access and test the connection. Then choose ChatGPT in chat.|ログインと承認後に接続をテストし、チャットでChatGPTを選択してください。|登录并授权后测试连接，然后在聊天中选择 ChatGPT。
 ChatGPT 구독 사용량 확인|View ChatGPT usage|ChatGPTの使用量を確認|查看 ChatGPT 用量
 로그인됨 · 구독 사용 승인 필요. 저장된 계정으로 다시 로그인해 승인해 주세요.|Signed in. Sign in again to authorize access.|再ログインして利用を承認してください。|已登录。请重新登录并授权。
@@ -516,3 +516,79 @@ Windows 바탕화면에 연결할 수 없어요.|Cannot access the Windows deskt
 모루 터널|Moru’s tunnel|モルのトンネル|莫鲁隧道
 모루 깃털 장난감|Moru’s feather wand|モルの羽のおもちゃ|莫鲁逗猫棒
 모루 공 장난감|Moru’s ball|モルのボール|莫鲁小球
+취소됨 · 활성 색인 {n}개|Canceled · {n} files indexed|キャンセル済み · 索引に{n}件|已取消 · 已索引 {n} 个文件
+처리 실패 · 활성 색인 {n}개|Failed · {n} files indexed|処理失敗 · 索引に{n}件|处理失败 · 已索引 {n} 个文件
+알람 시간이 됐다냥|Your alarm is ringing!|アラームの時間だよ！|闹钟响啦！
+{time}에 알려줄게냥.|I’ll remind you at {time}.|{time}にお知らせするね。|我会在 {time} 提醒你。
+시간을 다시 입력해 줘냥. “10분 뒤에 확인하라고 알려줘”나 “평일 오후 6시 알람”이라고 해 보라냥.|Try a time like “Alarm in 10 minutes”.|「10分後にアラーム」のように時間を入力してね。|请重新输入时间，例如“10分钟后提醒我”。
+자연스러운 한국어 음성 팩을 받는 중 · {stage}%|Downloading Korean voice pack · {stage}%|韓国語音声パックをダウンロード中 · {stage}%|正在下载韩语语音包 · {stage}%
+목소리를 재생할 수 없어요. {error}|Couldn’t play the voice. {error}|音声を再生できません。{error}|无法播放语音。{error}
+목소리 오류|Voice error|音声エラー|语音错误
+음성 팩을 설치하지 못했어요. {error}|Couldn’t install the voice pack. {error}|音声パックをインストールできません。{error}|无法安装语音包。{error}
+한국어 음성 팩|Korean voice pack|韓国語音声パック|韩语语音包
+Windows 한국어 음성|Windows Korean voice|Windows 韓国語音声|Windows 韩语语音
+다운로드한 음성 팩을 검증하지 못했어요.|Voice pack verification failed.|音声パックの検証に失敗しました。|语音包验证失败。
+음성 팩의 파일 크기가 안내와 달라요.|Unexpected voice pack size.|音声パックのサイズが一致しません。|语音包大小不符。
+대화 요청을 처리하지 못했어요.|Couldn’t process your message.|メッセージを処理できませんでした。|无法处理消息。
+계정 연결 요청을 처리하지 못했어요.|Couldn’t connect your account.|アカウントを連携できませんでした。|无法关联账号。
+처리 실패|Operation failed|処理に失敗しました|处理失败
+파일 열기 실패|Couldn’t open file|ファイルを開けません|无法打开文件
+폴더 열기 실패|Couldn’t open folder|フォルダーを開けません|无法打开文件夹
+오늘은 등록된 일정이 없다냥.|Nothing scheduled for today.|今日は予定がないよ。|今天没有日程。
+‘{query}’ 일정을 못 찾았다냥. 일정 관리에서 이름을 확인해 줘냥.|No event named “{query}”. Check the name in your calendar.|「{query}」が見つからないよ。カレンダーで予定名を確認してね。|未找到“{query}”，请在日历中核对日程名称。
+다가오는 일정이 없다냥.|No upcoming events.|今後の予定はないよ。|暂无即将到来的日程。
+데모 문서|Sample document|サンプル文書|示例文档
+일일 미션 완료|Daily mission complete|デイリーミッション達成|每日任务已完成
+모자 보상을 받았어요.|You earned a hat!|帽子を獲得しました！|获得了帽子！
+모루가 쉬거나 다른 행동을 끝내면 다시 시작해 주세요.|Try again when Moru finishes resting or playing.|モルの休憩や遊びが終わってからもう一度お試しください。|请等莫鲁休息或玩耍结束后再试。
+Windows 미디어 연결 재시도 중|Reconnecting to Windows media|Windows メディアに再接続中|正在重新连接 Windows 媒体
+출력 감지 실패 · 기본 박자 사용|No audio detected · Using default tempo|音声を検出できません · 標準テンポを使用|未检测到音频 · 使用默认节拍
+출력 재연결 중|Reconnecting audio|音声出力に再接続中|正在重新连接音频输出
+모루 포탈 입구|Moru portal entrance|モルのポータル入口|莫鲁传送门入口
+모루 포탈 출구|Moru portal exit|モルのポータル出口|莫鲁传送门出口
+문단 {n}|Paragraph {n}|第{n}段落|第 {n} 段
+{n}쪽|Page {n}|{n}ページ|第 {n} 页
+읽을 수 있는 PDF 텍스트가 없습니다. 스캔 PDF는 파일명으로 검색합니다.|No readable PDF text. Scans are searchable by filename.|PDFに読み取れる文字がありません。スキャン文書はファイル名で検索できます。|PDF 中无可读取的文本。扫描件可按文件名搜索。
+이 형식은 파일명으로 검색합니다.|Search this file type by name.|この形式はファイル名で検索できます。|此格式可按文件名搜索。
+본문 읽기 실패|Couldn’t read document|本文を読み取れません|无法读取正文
+등록된 검색 폴더의 원본 파일이 아닙니다.|The original file is outside the search folders.|元のファイルが検索フォルダー内にありません。|原文件不在搜索文件夹内。
+사용 가능한 복사본 이름을 찾지 못했습니다.|No available filename for the copy.|コピー用のファイル名が見つかりません。|找不到可用的副本名称。
+Windows 바탕화면 아이콘을 읽거나 옮길 수 없어요.|Couldn’t read or move Windows desktop icons.|デスクトップアイコンを読み取りまたは移動できません。|无法读取或移动 Windows 桌面图标。
+Windows 기본 폴더 위치 조회 실패|Couldn’t locate the Windows default folder|Windows の既定フォルダーが見つかりません|无法定位 Windows 默认文件夹
+선택한 계정이나 워크스페이스는 구독 연동 대상이 아니에요.|This account or workspace isn’t eligible for subscription linking.|このアカウントまたはワークスペースは連携対象外です。|此账号或工作区不符合订阅关联条件。
+구독 계정에서 모루에 허용된 ChatGPT 사용량 한도에 도달했어요.|You’ve reached Moru’s ChatGPT subscription limit.|モルで使える ChatGPT の上限に達しました。|莫鲁的 ChatGPT 订阅用量已达上限。
+지금 ChatGPT 구독 사용량을 확인할 수 없어요.|Can’t check ChatGPT usage right now.|現在 ChatGPT の使用量を確認できません。|暂时无法查看 ChatGPT 用量。
+현재 연결에서 선택한 모델 또는 대화 요청을 사용할 수 없어요.|The selected model or request isn’t available with this connection.|この接続では選択したモデルまたはリクエストを利用できません。|当前连接不支持所选模型或请求。
+현재 ChatGPT 구독 요청 경로를 사용할 수 없어요.|This subscription request route is unavailable.|このサブスクリプションの接続先は利用できません。|此订阅请求路径暂不可用。
+ChatGPT가 로그인 상태를 확인하지 못했어요. 계정을 다시 연결해 주세요.|ChatGPT couldn’t verify your sign-in. Reconnect your account.|ログインを確認できません。再接続してください。|ChatGPT 无法验证登录状态，请重新关联账号。
+현재 연결에 ChatGPT 구독 사용 권한이 없어요. 구독 사용을 다시 승인해 주세요.|Authorize ChatGPT subscription access again.|ChatGPT サブスクリプションの使用を再度許可してください。|请重新授权使用 ChatGPT 订阅。
+선택한 모델을 사용할 수 없어요. 계정 관리에서 모델을 다시 골라 주세요.|Model unavailable. Select another in account settings.|利用できないモデルです。アカウント設定で選び直してください。|模型不可用，请在账号设置中重新选择。
+선택한 모델이 한 번에 읽을 수 있는 길이를 넘었어요. 질문을 나눠 보내 주세요.|This message exceeds the model’s input limit. Split it into shorter questions.|入力上限を超えました。質問を分けてください。|输入超过模型上限，请拆分问题。
+ChatGPT 로그인 상태를 확인하지 못했어요. 계정을 다시 연결해 주세요.|Can’t verify your ChatGPT sign-in. Reconnect your account.|ChatGPT のログインを確認できません。再接続してください。|无法验证 ChatGPT 登录状态，请重新关联。
+선택한 계정이나 워크스페이스에서 ChatGPT 구독 연동이 허용되지 않았어요.|Your account or workspace doesn’t allow subscription linking.|このアカウントまたはワークスペースでは連携が許可されていません。|此账号或工作区不允许关联订阅。
+ChatGPT 사용량 한도에 도달했어요. 잠시 뒤 다시 시도해 주세요.|ChatGPT usage limit reached. Try again later.|ChatGPT の利用上限に達しました。後でお試しください。|已达到 ChatGPT 用量上限，请稍后再试。
+지금 ChatGPT 구독 서비스에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.|ChatGPT subscription service unavailable. Try again later.|ChatGPT に接続できません。後でお試しください。|无法连接 ChatGPT 订阅服务，请稍后再试。
+ChatGPT 요청을 완료하지 못했어요.|Couldn’t complete the ChatGPT request.|ChatGPT のリクエストに失敗しました。|无法完成 ChatGPT 请求。
+ChatGPT에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.|Can’t reach ChatGPT. Check your internet connection.|ChatGPT に接続できません。ネット接続をご確認ください。|无法连接 ChatGPT，请检查网络。
+ChatGPT 로그인에 필요한 패키지가 없어요. 모루 설치 스크립트를 다시 실행해 주세요.|Missing sign-in package. Run Moru’s installer again.|ログイン用パッケージがありません。モルを再インストールしてください。|缺少登录组件，请重新运行莫鲁安装程序。
+브라우저 응답을 받았어요. 모루의 계정 관리에서 구독 승인 결과를 확인해 주세요.|Browser response received. Check subscription approval in Moru’s account settings.|ブラウザーから応答を受け取りました。モルのアカウント設定で承認結果をご確認ください。|已收到浏览器响应，请在莫鲁账号设置中查看订阅授权结果。
+기본 브라우저를 열 수 없어요.|Couldn’t open the default browser.|既定のブラウザーを開けません。|无法打开默认浏览器。
+로그인 시간이 지났어요. 다시 연결해 주세요.|Sign-in timed out. Try again.|ログインがタイムアウトしました。再試行してください。|登录超时，请重试。
+브라우저에서 ChatGPT 로그인 또는 구독 사용 승인이 완료되지 않았어요.|Sign-in or subscription approval wasn’t completed in the browser.|ブラウザーでのログインまたは使用許可が完了していません。|尚未在浏览器中完成登录或订阅授权。
+ChatGPT 계정 등록을 확인하지 못했어요.|Couldn’t confirm account registration.|アカウント登録を確認できません。|无法确认账号注册。
+ChatGPT 로그인 응답의 계정 정보를 검증하지 못했어요.|Couldn’t verify the ChatGPT account information.|ChatGPT アカウント情報を検証できません。|无法验证 ChatGPT 账号信息。
+ChatGPT 구독 사용 권한을 다시 승인해 주세요.|Please renew ChatGPT subscription access.|ChatGPT サブスクリプションの使用を再度許可してください。|请重新授权使用 ChatGPT 订阅。
+ChatGPT 계정|ChatGPT account|ChatGPT アカウント|ChatGPT 账号
+설정에서 ChatGPT 계정을 먼저 연결해 주세요.|Connect your ChatGPT account in Settings first.|設定で先に ChatGPT アカウントを連携してください。|请先在设置中关联 ChatGPT 账号。
+ChatGPT 인증이 만료됐어요. 설정에서 다시 로그인해 주세요.|ChatGPT authorization expired. Sign in again in Settings.|認証が切れました。設定から再ログインしてください。|ChatGPT 授权已过期，请在设置中重新登录。
+ChatGPT 로그인이 만료됐어요. 계정 관리에서 다시 연결해 주세요.|ChatGPT sign-in expired. Reconnect in account settings.|ログイン期限が切れました。アカウント設定で再接続してください。|登录已过期，请在账号设置中重新关联。
+이 ChatGPT 계정에서 고를 수 있는 모델이 없어요.|No models available for this ChatGPT account.|このアカウントで選択できるモデルがありません。|此账号没有可选模型。
+ChatGPT 답변 전송이 끝나기 전에 끊겼어요.|ChatGPT disconnected before the reply finished.|応答の途中で接続が切れました。|回复完成前连接已断开。
+선택한 모델의 답변 길이 한도에 도달했어요.|The reply reached the model’s length limit.|回答がモデルの長さ制限に達しました。|回复已达到模型长度上限。
+ChatGPT가 답변을 끝까지 생성하지 못했어요.|ChatGPT couldn’t finish the reply.|ChatGPT が回答を完了できませんでした。|ChatGPT 未能完成回复。
+ChatGPT가 읽을 수 있는 답변을 보내지 않았어요.|ChatGPT returned no readable reply.|読み取れる回答がありませんでした。|未收到可读取的回复。
+한국어로 ‘연결 확인’이라고 답해 줘.|Reply with “Connected”.|「接続済み」と答えてください。|请回复“已连接”。
+{error} 받은 부분은 위에 남겨뒀어요.|{error} The partial reply is shown above.|{error} 受信済みの回答は上に表示しています。|{error} 已收到的部分显示在上方。
+여기 있어. 찾을 파일이나 하고 싶은 놀이를 말해 줘.|I’m here! What file or game do you have in mind?|ここにいるよ！探すファイルや遊びたいことを教えてね。|我在呢！想找什么文件，或者玩什么？
+파일명으로 찾았어요. PDF·TXT는 선택한 뒤 본문을 볼 수 있어요.|Found by filename. Select a PDF or TXT to read it.|ファイル名で見つけました。PDF・TXT は選択後に本文を読めます。|按文件名找到。选择 PDF 或 TXT 后可查看正文。
+본문 색인 크기 한도 32 MB|Text indexing limit of 32 MB|本文の索引上限は32 MBです|正文索引上限为 32 MB

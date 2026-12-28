@@ -2,11 +2,23 @@
 
 # モル · Windowsのデスクトップペット
 
-**Windows 10 / 11 · x64 · v0.1.17**　[EXE](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/Moru-Windows-x64.exe) · [Portable ZIP](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/Moru-Windows-x64-Portable.zip) · [SHA-256](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.17/SHA256SUMS.txt)
+**Windows 10 / 11 · x64 · v0.1.19**　[EXE](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/Moru-Windows-x64.exe) · [Portable ZIP](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/Moru-Windows-x64-Portable.zip) · [SHA-256](https://github.com/breadhun0814/moru-desktop-pet/releases/download/v0.1.19/SHA256SUMS.txt)
 
 長いパソコン作業の合間に、ドット絵の小さな仲間とひと休み。モルはファイル探しや予定の確認、デスクトップの整理も手伝います。
 
 ![Moru, Dubu, Seolgi, Podongi, Bori](art-source/friends.gif)
+
+## モルの画面例
+
+モルを右クリックして **おしゃべり** を開き、「旅行」と入力します。ファイルを選ぶと、パスと操作ボタンが表示されます。「10分後にアラーム」と入力するとアラームを設定できます。
+
+| 右クリックメニュー | ファイル名検索 |
+|:---:|:---:|
+| <img src="art-source/screens/ja-menu.png" width="180" alt="右クリックメニュー"> | <img src="art-source/screens/ja-chat.png" width="370" alt="ファイル名検索"> |
+
+### 予定管理とカウントダウン
+
+![予定管理とカウントダウン](art-source/screens/ja-calendar.png)
 
 ## はじめに
 

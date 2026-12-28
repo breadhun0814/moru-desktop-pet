@@ -132,7 +132,7 @@ class Music(QObject):
             return
         if self.busy():
             if not auto:
-                self.c.tray.showMessage(tr("음악 감상"), "모루가 쉬거나 다른 행동을 끝내면 다시 시작해 주세요.")
+                self.c.tray.showMessage(tr("음악 감상"), tr("모루가 쉬거나 다른 행동을 끝내면 다시 시작해 주세요."))
             return
         self.c.record_pet_activity()
         self.c.random_timer.stop()
@@ -327,7 +327,7 @@ class Music(QObject):
         elif not track.app:
             summary += "\n" + tr("선택한 앱의 재생 정보가 없어요.")
         problem = track.error or getattr(self.monitor,"audio_error","")
-        self.track_label.setText(summary+("\n"+problem if problem else ""))
+        self.track_label.setText(summary+("\n"+tr(problem) if problem else ""))
         self.bar.setVisible(track.length>0)
         if track.length>0:
             self.bar.setRange(0,max(1,int(track.length)))
